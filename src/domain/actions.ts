@@ -139,6 +139,7 @@ export async function moveAllStock(
 }
 
 export interface NewBag {
+  confirmedOrderIds?: string[]
   /** Existing part to add stock to; otherwise a part is found or created. */
   partId?: string
   part: PartFields
@@ -175,6 +176,12 @@ export async function recordBag(
       id: partId,
       fields: { specs: {}, tags: [], ...bag.part },
     })
+  }
+  for (const id of new Set(bag.confirmedOrderIds)) {
+    if (!inv.pendingOrders.some((o) => o.id === id)) {
+      throw new Error('This order is no longer pending. Review the matches again.')
+    }
+    changes.push({ table: 'orders', id, fields: { partId } })
   }
   const stockId = newId()
   changes.push({

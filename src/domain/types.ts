@@ -68,11 +68,38 @@ export interface Project {
   bom: BomLine[]
 }
 
+export interface OrderLine {
+  mpn?: string
+  qty?: number
+  description?: string
+  manufacturer?: string
+  distributorPn?: string
+  package?: string
+  orderNumber?: string
+  orderDate?: string
+  supplier?: string
+  unitPrice?: string
+  total?: string
+  currency?: string
+  reference?: string
+}
+
+export interface Purchase extends OrderLine {
+  id: string
+  fileName: string
+  fileId?: string
+  lineIndex?: number
+  importedAt?: number
+  partId?: string
+}
+
 export interface TableTypes {
   locations: Location
   parts: Part
   stock: Stock
   projects: Project
+  orderFiles: { id: string; csv: string }
+  orders: Purchase
 }
 
 export type TableName = keyof TableTypes
@@ -82,6 +109,8 @@ export const TABLE_NAMES: TableName[] = [
   'parts',
   'stock',
   'projects',
+  'orders',
+  'orderFiles',
 ]
 
 /** Fields that hold a BlobRef, per table. */
@@ -90,4 +119,6 @@ export const BLOB_FIELDS: Record<TableName, string[]> = {
   parts: ['imageBlob'],
   stock: ['labelPhotoBlob'],
   projects: [],
+  orders: [],
+  orderFiles: [],
 }

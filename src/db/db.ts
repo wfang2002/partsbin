@@ -26,6 +26,8 @@ export class PartsDb extends Dexie {
   locations!: Table<Row<TableTypes['locations']>, string>
   parts!: Table<Row<TableTypes['parts']>, string>
   stock!: Table<Row<TableTypes['stock']>, string>
+  orderFiles!: Table<Row<TableTypes['orderFiles']>, string>
+  orders!: Table<Row<TableTypes['orders']>, string>
   projects!: Table<Row<TableTypes['projects']>, string>
   /** Local changes waiting to be uploaded. */
   ops!: Table<PendingOp, number>
@@ -50,6 +52,8 @@ export class PartsDb extends Dexie {
       ingested: 'path',
     })
     this.version(2).stores({ inbox: 'id, locationId, createdAt' })
+    this.version(3).stores({ orders: 'id' })
+    this.version(4).stores({ orderFiles: 'id' })
   }
 
   rows(table: TableName): Table<Row, string> {

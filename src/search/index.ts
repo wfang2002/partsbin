@@ -15,7 +15,7 @@ interface SearchDoc {
 }
 
 export interface SearchHit {
-  kind: 'part' | 'location'
+  kind: 'part' | 'location' | 'pending'
   id: string
   score: number
 }
@@ -77,6 +77,17 @@ export function buildIndex(inv: Inventory): MiniSearch<SearchDoc> {
     processTerm: (term) => term,
   })
   const docs: SearchDoc[] = []
+  for (const o of inv.pendingOrders) {
+    docs.push({
+      id: `pending:${o.id}`,
+      mpn: [o.mpn, o.distributorPn].join(' '),
+      manufacturer: o.manufacturer ?? '',
+      description: o.description ?? '',
+      specs: o.package ?? '',
+      tags: [o.supplier, o.orderNumber, o.orderDate, o.fileName, o.reference].join(' '),
+      category: '', ocr: '', where: '',
+    })
+  }
   for (const part of inv.parts) {
     const where = (inv.stockByPart.get(part.id) ?? [])
       .map((s) => pathLabel(inv, s.locationId))
@@ -90,7 +101,8 @@ export function buildIndex(inv: Inventory): MiniSearch<SearchDoc> {
       specs: Object.entries(part.specs)
         .map(([k, v]) => `${k} ${v}`)
         .join(' | '),
-      tags: part.tags.join(' '),
+      tags: [...part.tags, ...(inv.ordersByPart.get(part.id) ?? []).flatMap((o) =>
+        [o.orderNumber, o.distributorPn, o.supplier, o.reference, o.fileName])].join(' '),
       ocr: part.ocrText ?? '',
       where,
     })

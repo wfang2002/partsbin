@@ -15,7 +15,7 @@ import {
   buildInventory,
   type Inventory,
 } from '../domain/inventory'
-import type { Location, Part, Project, Stock } from '../domain/types'
+import type { Location, Part, Project, Purchase, Stock } from '../domain/types'
 import { buildIndex } from '../search'
 import type { SyncController, SyncState } from './syncController'
 
@@ -42,13 +42,14 @@ export function AppProvider({
   children: ReactNode
 }) {
   const rows = useLiveQuery(async () => {
-    const [locations, parts, stock, projects] = await Promise.all([
+    const [locations, parts, stock, projects, orders] = await Promise.all([
       store.db.locations.toArray(),
       store.db.parts.toArray(),
       store.db.stock.toArray(),
       store.db.projects.toArray(),
+      store.db.orders.toArray(),
     ])
-    return { locations, parts, stock, projects }
+    return { locations, parts, stock, projects, orders }
   }, [store])
 
   const inv = useMemo(
@@ -59,6 +60,7 @@ export function AppProvider({
             live<Part>(rows.parts),
             live<Stock>(rows.stock),
             live<Project>(rows.projects),
+            live<Purchase>(rows.orders),
           )
         : EMPTY_INVENTORY,
     [rows],

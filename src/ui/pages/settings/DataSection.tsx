@@ -1,16 +1,15 @@
+import { createPortal } from 'react-dom'
+import { useNavigate } from 'react-router'
 import { useState } from 'react'
 import { useApp } from '../../../app/context'
-import { recordBag } from '../../../domain/actions'
-import { findPartByMpn, mpnKey } from '../../../domain/inventory'
-import { parseOrderCsv, type OrderLine } from '../../../import/orders'
+import type { Purchase } from '../../../domain/types'
+import { groupOrders, planImport, readPurchases, saveOrders } from '../../../import/orders'
 import { pickFile, saveFile } from '../../../platform/files'
 import { exportZip, importZip } from '../../../sync/zip'
-import { LocationSelect } from '../../LocationSelect'
 import {
   Banner,
   Button,
   Card,
-  Field,
   SectionTitle,
   Sheet,
   errorText,
@@ -91,16 +90,34 @@ export function BackupSection() {
 }
 
 export function OrderImportSection() {
-  const toast = useToast()
-  const [lines, setLines] = useState<OrderLine[]>()
+  return (
+    <>
+      <SectionTitle>Order history</SectionTitle>
+      <Card className="space-y-3 p-4">
+        <p className="text-sm text-muted">
+          Import a Digi-Key, Mouser or LCSC CSV. Browse all purchases in Orders.
+          Unmatched lines stay in pending intake until you confirm them.
+        </p>
+        <ImportOrdersButton />
+      </Card>
+    </>
+  )
+}
 
+interface ImportData {
+  lines: Purchase[]
+  csv: string
+}
+
+export function ImportOrdersButton() {
+  const toast = useToast()
+  const [data, setData] = useState<ImportData>()
   const choose = async () => {
     try {
       const file = await pickFile('.csv,text/csv,text/plain')
       if (!file) return
-      const parsed = parseOrderCsv(await file.text())
-      if (parsed.length === 0) throw new Error('No order lines were found in that file.')
-      setLines(parsed)
+      const csv = await file.text()
+      setData({ lines: await readPurchases(csv, file.name), csv })
     } catch (e) {
       toast(errorText(e), 'error')
     }
@@ -108,61 +125,33 @@ export function OrderImportSection() {
 
   return (
     <>
-      <SectionTitle>Order history</SectionTitle>
-      <Card className="space-y-3 p-4">
-        <p className="text-sm text-muted">
-          Import an order history CSV exported from Digi-Key, Mouser or LCSC to record many parts
-          at once. They go into one place you choose (an "Unsorted" box works well); move them as
-          you sort the bags.
-        </p>
-        <Button icon="upload" onClick={choose}>
-          Import orders from CSV
-        </Button>
-      </Card>
-      {lines ? <OrderImportSheet lines={lines} onClose={() => setLines(undefined)} /> : null}
+      <Button icon="upload" onClick={choose}>Import orders from CSV</Button>
+      {data && createPortal(
+        <OrderImportSheet {...data} onClose={() => setData(undefined)} />,
+        document.body,
+      )}
     </>
   )
 }
 
-function OrderImportSheet({ lines, onClose }: { lines: OrderLine[]; onClose: () => void }) {
+function OrderImportSheet({ lines, csv, onClose }: ImportData & { onClose: () => void }) {
+  const navigate = useNavigate()
   const { store, inv } = useApp()
   const toast = useToast()
-  const [locationId, setLocationId] = useState<string | null>(null)
-  const [skipKnown, setSkipKnown] = useState(true)
   const [busy, setBusy] = useState(false)
-
-  // One entry per part: the same part ordered twice becomes one bag.
-  const merged = new Map<string, OrderLine>()
-  for (const line of lines) {
-    const key = mpnKey(line.mpn) || `d:${(line.description ?? '').trim().toLowerCase()}`
-    if (key === 'd:') continue
-    const previous = merged.get(key)
-    if (!previous) merged.set(key, { ...line })
-    else if (line.qty !== undefined) previous.qty = (previous.qty ?? 0) + line.qty
-  }
-  const entries = [...merged.values()]
-  const known = entries.filter((line) => findPartByMpn(inv, line.mpn))
-  const toImport = skipKnown ? entries.filter((line) => !known.includes(line)) : entries
+  const entries = planImport(inv, lines)
+  const groups = groupOrders(entries)
+  const known = new Set(inv.orders.map((o) => o.id))
+  const repeated = entries.filter((o) => known.has(o.id)).length
+  const matched = entries.filter((o) => o.partId).length
 
   const run = async () => {
-    if (!locationId) return
     setBusy(true)
     try {
-      for (const line of toImport) {
-        await recordBag(store, inv, {
-          part: {
-            mpn: line.mpn,
-            manufacturer: line.manufacturer,
-            description: line.description,
-            specs: line.package ? { Package: line.package } : {},
-            source: 'manual',
-          },
-          locationId,
-          qty: line.qty,
-        })
-      }
-      toast(`Imported ${toImport.length} parts`)
+      await saveOrders(store, entries, csv)
+      toast(`Imported ${entries.length} order lines · ${entries.length - matched} pending`)
       onClose()
+      navigate(groups.length === 1 ? `/orders/${entries[0].id}` : '/orders')
     } catch (e) {
       toast(errorText(e), 'error')
     } finally {
@@ -173,33 +162,13 @@ function OrderImportSheet({ lines, onClose }: { lines: OrderLine[]; onClose: () 
   return (
     <Sheet title="Import orders" onClose={busy ? () => {} : onClose}>
       <div className="space-y-3">
-        <p>
-          The file lists {entries.length} different parts
-          {known.length > 0 ? `; ${known.length} of them are already in your library` : ''}.
-        </p>
-        {known.length > 0 ? (
-          <label className="flex min-h-11 items-center gap-3">
-            <input
-              type="checkbox"
-              className="size-5 accent-accent"
-              checked={skipKnown}
-              onChange={(e) => setSkipKnown(e.target.checked)}
-            />
-            <span>Skip parts I already have</span>
-          </label>
-        ) : null}
-        <Field label="Put them in">
-          <LocationSelect value={locationId} onChange={setLocationId} />
-        </Field>
-        {toImport.length === 0 ? <Banner tone="info">There is nothing new to import.</Banner> : null}
+        <p className="break-words">{lines[0].fileName}</p>
+        <p>{matched} matched · {entries.length - matched} pending intake</p>
+        {repeated > 0 && <p>{repeated} existing {repeated === 1 ? 'line' : 'lines'} will be refreshed without duplicating purchases.</p>}
+        <Banner tone="info">The full CSV will be saved with your library, including any personal details. Stock and locations will stay the same.</Banner>
         <div className="flex gap-2">
-          <Button
-            variant="primary"
-            busy={busy}
-            disabled={!locationId || toImport.length === 0}
-            onClick={run}
-          >
-            Import {toImport.length} parts
+          <Button variant="primary" busy={busy} onClick={run}>
+            Import {entries.length} order {entries.length === 1 ? 'line' : 'lines'}
           </Button>
           <Button variant="ghost" disabled={busy} onClick={onClose}>
             Cancel

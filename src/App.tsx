@@ -5,6 +5,7 @@ import { Icon, ToastProvider, cx, type IconName } from './ui/kit'
 import { useSwipeBack } from './ui/useSwipeBack'
 import { CapturePage } from './ui/pages/CapturePage'
 import { LocationPage } from './ui/pages/LocationPage'
+import { OrdersPage, OrderPage } from './ui/pages/OrdersPage'
 import { PartPage } from './ui/pages/PartPage'
 import { ProjectPage, ProjectsPage } from './ui/pages/ProjectsPage'
 import { SearchPage } from './ui/pages/SearchPage'
@@ -15,6 +16,7 @@ const TABS: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: '/', label: 'Search', icon: 'search', end: true },
   { to: '/locations', label: 'Places', icon: 'box' },
   { to: '/add', label: 'Add', icon: 'plus' },
+  { to: '/orders', label: 'Orders', icon: 'receipt' },
   { to: '/projects', label: 'Projects', icon: 'project' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ]
@@ -30,6 +32,8 @@ export default function App() {
             <Route path="locations" element={<LocationPage />} />
             <Route path="locations/:locId" element={<LocationPage />} />
             <Route path="add" element={<CapturePage />} />
+            <Route path="orders" element={<OrdersPage />} />
+            <Route path="orders/:lineId" element={<OrderPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/:projectId" element={<ProjectPage />} />
             <Route path="settings" element={<SettingsPage />} />

@@ -70,7 +70,7 @@ export class Store {
     const { db } = this
     await db.transaction(
       'rw',
-      [db.locations, db.parts, db.stock, db.projects, db.ops, db.meta],
+      [...DATA_TABLES.map((table) => db.rows(table)), db.ops, db.meta],
       async () => {
         const cache = new Map<string, Row | undefined>()
         let last = ''
@@ -101,7 +101,7 @@ export class Store {
     let changedCount = 0
     await db.transaction(
       'rw',
-      [db.locations, db.parts, db.stock, db.projects, db.meta],
+      [...DATA_TABLES.map((table) => db.rows(table)), db.meta],
       async () => {
         const cache = new Map<string, Row | undefined>()
         const dirty = new Map<string, { table: TableName; row: Row }>()
@@ -131,7 +131,7 @@ export class Store {
     let changedCount = 0
     await db.transaction(
       'rw',
-      [db.locations, db.parts, db.stock, db.projects, db.meta],
+      [...DATA_TABLES.map((table) => db.rows(table)), db.meta],
       async () => {
         for (const table of DATA_TABLES) {
           const incoming = snapshot[table] ?? []
@@ -157,7 +157,7 @@ export class Store {
     const { db } = this
     return db.transaction(
       'r',
-      [db.locations, db.parts, db.stock, db.projects, db.ops],
+      [...DATA_TABLES.map((table) => db.rows(table)), db.ops],
       async () => {
         const snapshot = {} as Snapshot
         for (const table of DATA_TABLES) {

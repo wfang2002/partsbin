@@ -1,3 +1,5 @@
+import { pendingMatches } from '../../import/orders'
+import { OrderDetails } from '../OrderDetails'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { readLabelWithAi } from '../../ai/label'
@@ -60,6 +62,8 @@ const LABEL_SOURCE: Record<ParsedLabel['source'], string> = {
 /** What is known about the bag being recorded. */
 interface Capture {
   draft: PartDraft
+  distributorPn?: string
+  confirmed?: string[]
   quantity: Quantity
   /** Other strings on the label that could be the part number. */
   candidates: string[]
@@ -144,6 +148,7 @@ export function CapturePage() {
 
   const applyLabel = (label: ParsedLabel, base: Capture): Capture => ({
     ...base,
+    distributorPn: label.distributorPn ?? base.distributorPn,
     draft: mergeIntoDraft(base.draft, labelToFields(label), label.source === 'ai'),
     quantity: base.quantity.qty === undefined && label.qty !== undefined ? { qty: label.qty } : base.quantity,
     candidates: [...new Set([...base.candidates, ...label.mpnCandidates])].filter(
@@ -355,13 +360,47 @@ export function CapturePage() {
       const next = applyLabel(label, newCapture())
       // A barcode that is not a known label format is most likely the part number itself.
       if (!label.mpn && label.mpnCandidates.length === 0) {
-        next.candidates = [barcode.text.slice(0, 60)]
+        const raw = barcode.text.trim().slice(0, 60)
+        if (pendingMatches(inv, raw).length) next.distributorPn = raw
+        next.candidates = [raw]
       }
       setCapture(next)
     } catch (e) {
       toast(errorText(e), 'error')
     }
   }
+
+  const [fixedOrders, setFixedOrders] = useState<string[]>([])
+  const matches = pendingMatches(inv, fixedPart?.mpn ?? capture?.draft.mpn, capture?.distributorPn)
+  const selected = fixedPart ? fixedOrders : capture?.confirmed ?? []
+  const confirmed = matches.filter((o) => selected.includes(o.id))
+  const orderPicker = matches.length > 0 && (
+    <fieldset className="space-y-2">
+      <legend className="font-semibold">Pending intake orders</legend>
+      <p className="text-sm text-muted">
+        Check the lines that belong to this bag. Saving links only checked lines.
+        Enter the actual bag quantity separately.
+      </p>
+      {matches.map((o) => (
+        <label key={o.id} className="flex cursor-pointer gap-3 rounded-xl border border-line bg-surface p-3">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-5 shrink-0 accent-accent"
+            checked={selected.includes(o.id)}
+            onChange={(e) => {
+              const ids = e.target.checked ? [...selected, o.id] : selected.filter((id) => id !== o.id)
+              if (fixedPart) setFixedOrders(ids)
+              else if (capture) {
+                reviewEdited.current = true
+                setCapture({ ...capture, confirmed: ids })
+              }
+            }}
+          />
+          <OrderDetails order={o} />
+        </label>
+      ))}
+    </fieldset>
+  )
 
   const save = async () => {
     if (!locationId) {
@@ -375,6 +414,12 @@ export function CapturePage() {
       let labelPhotoBlob: string | undefined
       if (capture) {
         part = draftToFields(capture.draft)
+        const match = confirmed[0]
+        if (match) {
+          part.mpn ||= match.mpn || match.distributorPn
+          part.manufacturer ||= match.manufacturer
+          part.description ||= match.description
+        }
         if (!fixedPart && !part.mpn && !part.description) {
           toast('Enter a part number or a description.', 'error')
           return
@@ -391,6 +436,7 @@ export function CapturePage() {
       const quantity = capture?.quantity ?? fixedQuantity
       const result = await recordBag(store, inv, {
         partId: fixedPart?.id,
+        confirmedOrderIds: confirmed.map((o) => o.id),
         part,
         locationId,
         qty: quantity.qty,
@@ -423,7 +469,7 @@ export function CapturePage() {
 
   const setDraft = (draft: PartDraft) => {
     reviewEdited.current = true
-    setCapture((current) => (current ? { ...current, draft } : current))
+    setCapture((current) => (current ? { ...current, draft, confirmed: draft.mpn === current.draft.mpn ? current.confirmed : [] } : current))
   }
   const existing = capture && !fixedPart ? findPartByMpn(inv, capture.draft.mpn) : undefined
 
@@ -468,6 +514,7 @@ export function CapturePage() {
 
         {fixedPart ? (
           <Card className="space-y-4 p-3">
+            {orderPicker}
             <QuantityInput value={fixedQuantity} onChange={setFixedQuantity} />
             <Button variant="primary" icon="check" busy={saving} onClick={save}>
               Save
@@ -551,6 +598,7 @@ export function CapturePage() {
                 </details>
               ) : null}
             </Card>
+            {orderPicker}
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" icon="check" busy={saving} onClick={save}>
                 {reviewId && inbox.length > 1 ? 'Save and next' : 'Save'}

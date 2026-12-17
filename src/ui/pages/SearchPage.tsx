@@ -15,6 +15,7 @@ import type { Part } from '../../domain/types'
 import { scanner } from '../../scan'
 import { parseLabel, parseLocationQr } from '../../scan/labelParsers'
 import { search } from '../../search'
+import { PendingOrder } from '../OrderDetails'
 import { PartThumb } from '../PartThumb'
 import {
   Banner,
@@ -37,6 +38,7 @@ export function SearchPage() {
   const query = params.get('q') ?? ''
   const setQuery = (q: string) => setParams(q ? { q } : {}, { replace: true })
 
+  const pendingById = useMemo(() => new Map(inv.pendingOrders.map((o) => [o.id, o])), [inv])
   const hits = useMemo(() => search(index, query), [index, query])
   const [asking, setAsking] = useState(false)
   const [asked, setAsked] = useState<{ question: string; result: AskResult }>()
@@ -52,7 +54,7 @@ export function SearchPage() {
         return
       }
       const label = parseLabel([barcode], '')
-      setQuery(label.mpn ?? barcode.text.slice(0, 80))
+      setQuery(label.mpn ?? label.distributorPn ?? barcode.text.slice(0, 80))
     } catch (e) {
       toast(errorText(e), 'error')
     }
@@ -96,8 +98,8 @@ export function SearchPage() {
           <Icon name="search" className="absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
           <Input
             type="search"
-            aria-label="Search parts and places"
-            placeholder="Part number, value, description, place"
+            aria-label="Search parts, places and orders"
+            placeholder="Part number, value, place or order"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="min-h-11 pl-10"
@@ -107,7 +109,20 @@ export function SearchPage() {
       </form>
 
       {query.trim() === '' ? (
-        <Overview inv={inv} />
+        <>
+          {inv.pendingOrders.length > 0 && (
+            <details className="my-3 rounded-xl border border-line p-3">
+              <summary className="cursor-pointer font-medium">
+                Pending intake orders ({inv.pendingOrders.length})
+              </summary>
+              <p className="my-2 text-sm text-muted">Scan or enter a part in Add to confirm its order and put it away.</p>
+              <div className="space-y-2">
+                {inv.pendingOrders.map((o) => <PendingOrder key={o.id} order={o} />)}
+              </div>
+            </details>
+          )}
+          <Overview inv={inv} />
+        </>
       ) : (
         <>
           <div className="mt-1 mb-3 flex items-center gap-3">
@@ -147,6 +162,10 @@ export function SearchPage() {
 
           <ul className="space-y-2">
             {hits.map((hit) => {
+              if (hit.kind === 'pending') {
+                const order = pendingById.get(hit.id)
+                return order && <li key={hit.id}><PendingOrder order={order} /></li>
+              }
               if (hit.kind === 'location') {
                 return inv.locById.has(hit.id) ? (
                   <li key={`l${hit.id}`}>

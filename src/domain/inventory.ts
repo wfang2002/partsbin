@@ -1,4 +1,4 @@
-import type { Location, Part, Project, Stock } from './types'
+import type { Location, Part, Project, Purchase, Stock } from './types'
 
 /** In-memory view of everything that is not deleted, with lookup tables. */
 export interface Inventory {
@@ -6,6 +6,9 @@ export interface Inventory {
   parts: Part[]
   stock: Stock[]
   projects: Project[]
+  orders: Purchase[]
+  pendingOrders: Purchase[]
+  ordersByPart: Map<string, Purchase[]>
   locById: Map<string, Location>
   /** Children by parent ID; top-level locations are under null. */
   childrenOf: Map<string | null, Location[]>
@@ -21,6 +24,7 @@ export function buildInventory(
   rawParts: Part[],
   rawStock: Stock[],
   rawProjects: Project[],
+  rawOrders: Purchase[] = [],
 ): Inventory {
   // Rows can arrive half-filled when a sync is interrupted; skip those.
   const locations = rawLocations
@@ -67,6 +71,11 @@ export function buildInventory(
   }
 
   const partById = new Map(parts.map((p) => [p.id, p]))
+  // A deleted part releases its history back to intake. Ignore partial sync rows.
+  const orders = rawOrders.filter((o) => o.mpn || o.distributorPn)
+  const linked = (o: Purchase) => !!o.partId && partById.has(o.partId)
+  const pendingOrders = orders.filter((o) => !linked(o))
+  const ordersByPart = groupBy(orders.filter(linked), (o) => o.partId!)
   const stockByPart = groupBy(stock, (s) => s.partId)
   const stockByLocation = groupBy(stock, (s) => s.locationId)
 
@@ -75,6 +84,9 @@ export function buildInventory(
     parts,
     stock,
     projects,
+    orders,
+    pendingOrders,
+    ordersByPart,
     locById,
     childrenOf,
     partById,

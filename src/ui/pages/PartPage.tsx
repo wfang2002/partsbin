@@ -1,3 +1,4 @@
+import { OrderDetails } from '../OrderDetails'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useApp } from '../../app/context'
@@ -51,6 +52,7 @@ export function PartPage() {
     )
   }
 
+  const history = inv.ordersByPart.get(part.id) ?? []
   const stock = inv.stockByPart.get(part.id) ?? []
   const { counted, uncounted } = totalQty(inv, part.id)
   const total =
@@ -119,6 +121,22 @@ export function PartPage() {
           ) : null}
         </Card>
 
+        {history.length > 0 && (
+          <>
+            <SectionTitle>Order history ({history.length})</SectionTitle>
+            <div className="space-y-2">
+              {history.map((order) => (
+                <Link key={order.id} to={`/orders/${order.id}`}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3 hover:border-accent">
+                  <OrderDetails order={order} />
+                  <span className="flex shrink-0 items-center text-sm font-medium text-accent">
+                    View order <Icon name="chevron" className="size-4" />
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </>
+        )}
         <SectionTitle>Where it is</SectionTitle>
         <p className="mb-2 text-sm text-muted">{total}</p>
         <ul className="space-y-2">
