@@ -52,6 +52,8 @@ export interface Stock {
 }
 
 export interface BomLine {
+  supplierPn?: string
+  valueAndPackage?: string
   partId?: string
   /** Part number, or "value footprint" when the BOM has no part number. */
   mpn: string

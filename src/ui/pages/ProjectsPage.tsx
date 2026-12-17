@@ -264,8 +264,8 @@ export function ProjectPage() {
         </div>
         {project.bom.length === 0 ? (
           <p className="text-sm text-muted">
-            Export a BOM from KiCad (or any CSV with part number and quantity columns) to see which
-            parts you have and where they are.
+            Import an EasyEDA, JLCPCB or KiCad BOM CSV to check available parts and locations.
+            Include designators or quantities and a part number, LCSC code or value.
           </p>
         ) : (
           <>
@@ -322,7 +322,8 @@ function PickRow({
         <Chip tone={status.tone}>{status.label}</Chip>
       </div>
       <p className="text-sm text-muted">
-        {[`need ${pick.line.qty}`, have, pick.line.refs].filter(Boolean).join(' · ')}
+        {[pick.line.supplierPn !== pick.line.mpn && pick.line.supplierPn, pick.line.valueAndPackage,
+          `need ${pick.line.qty}`, have, pick.line.refs].filter(Boolean).join(' · ')}
       </p>
       {pick.part ? (
         <div className="mt-2 flex items-start gap-3">

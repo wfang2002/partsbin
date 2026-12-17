@@ -45,6 +45,8 @@ export function parseCsv(input: string): string[][] {
 
 function detectDelimiter(text: string): string {
   const sample = text.split(/\r?\n/).slice(0, 10).join('\n')
+    // A single quoted designator list can contain more commas than the entire header.
+    .replace(/"(?:[^"]|"")*"/g, '')
   let best = ','
   let bestCount = 0
   for (const candidate of [',', ';', '\t']) {
@@ -59,7 +61,7 @@ function detectDelimiter(text: string): string {
 
 /** Lower-case a header and drop spaces and punctuation, keeping "#". */
 export function normalizeHeader(header: string): string {
-  return header.toLowerCase().replace(/[^a-z0-9#]/g, '')
+  return header.toLowerCase().replace(/[^\p{L}\p{N}#]/gu, '')
 }
 
 /**

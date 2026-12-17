@@ -1,12 +1,20 @@
 import type { BomLine } from '../domain/types'
 import { findColumns, parseCount, parseCsv } from './csv'
 
-type BomField = 'refs' | 'qty' | 'value' | 'footprint' | 'mpn' | 'dnp'
+type BomField = 'refs' | 'qty' | 'value' | 'footprint' | 'mpn' | 'dnp' | 'supplierPn' | 'comment' | 'name' | 'populate'
 
 const ALIASES: Record<BomField, string[]> = {
   mpn: [
     'mpn',
     'manufacturerpartnumber',
+    'manufacturerpart',
+    'manufacturerpart#',
+    'manufacturerpartno',
+    'manufacturepartnumber',
+    'manufacturepart',
+    'manufacturerpn',
+    '制造商编号',
+    '制造商料号',
     'mfrpartnumber',
     'mfrpart#',
     'mfrpart',
@@ -19,11 +27,21 @@ const ALIASES: Record<BomField, string[]> = {
     'partno',
     'pn',
   ],
-  refs: ['reference', 'references', 'refs', 'ref', 'designator', 'designators'],
-  qty: ['qty', 'quantity', 'quantityperpcb', 'count'],
-  value: ['value', 'designation', 'comment'],
-  footprint: ['footprint', 'package'],
-  dnp: ['dnp', 'donotpopulate'],
+  supplierPn: [
+    'lcscpart#', 'lcscpartcode', 'lcscnumber', 'lcscpartnumber', 'lcscpartno', 'lcscpart', 'lcscpn', 'lcsc#', 'lcsc',
+    'jlcpcbpart#', 'jlcpcbpart', 'jlcpart#', 'jlcpartnumber', 'jlcpcbpartnumber', 'jlcpcbpartno', 'jlcpcbpn',
+    'jlcpcbpart#optional', 'lcscpart#optional', 'jlcpcb#', 'jlcpcb',
+    'supplierpart', 'supplierpartnumber', 'supplierpart#', 'supplierpartno', 'supplierpn',
+    '供应商编号', '供应商料号', '立创商城编号', '嘉立创编号',
+  ],
+  refs: ['位号', 'reference', 'references', 'refs', 'ref', 'designator', 'designators'],
+  qty: ['数量', 'qty', 'quantity', 'quantityperpcb', 'count'],
+  value: ['value', 'designation', '值'],
+  comment: ['comment', '注释'],
+  name: ['name', '名称', '器件名称', 'device'],
+  populate: ['populate', 'addbom', 'addintobom', 'addtobom', 'includeinbom', '加入bom'],
+  footprint: ['footprint', 'package', '封装'],
+  dnp: ['dnp', 'dni', 'donotpopulate', 'donotinstall', '不贴装'],
 }
 
 const SIZE_RE = /(?<!\d)(0201|0402|0603|0805|1206|1210|1812|2010|2512)(?!\d)/
@@ -37,44 +55,58 @@ function shortFootprint(footprint: string): string {
 }
 
 /**
- * Read a bill of materials exported from KiCad as CSV. Handles one row per
+ * Read a bill of materials exported from KiCad, EasyEDA or JLCPCB as CSV. Handles one row per
  * group ("R1,R2" with a quantity) as well as one row per component, and
  * skips the preamble some exporters write before the header.
  */
 export function parseBom(csv: string): BomLine[] {
   const rows = parseCsv(csv)
-  const found = findColumns<BomField>(rows, ALIASES, [['refs', 'value', 'mpn'], ['refs', 'qty']])
+  const found = findColumns<BomField>(rows, ALIASES, [
+    ['value', 'comment', 'name', 'mpn', 'supplierPn'], ['refs', 'qty'],
+  ])
   if (!found) {
     throw new Error(
       'Could not find the BOM columns. The file needs a header row with ' +
-        'Reference and Value (or a part number) columns.',
+        'a part number or value, plus designators or quantity.',
     )
   }
   const { headerRow, columns } = found
   const cell = (row: string[], field: BomField) => {
     const index = columns[field]
-    return index === undefined ? '' : (row[index] ?? '')
+    const value = index === undefined ? '' : (row[index] ?? '')
+    return /^(?:-|~|n\/a|null)$/i.test(value) ? '' : value
   }
 
   const grouped = new Map<string, BomLine & { refList: string[] }>()
   for (const row of rows.slice(headerRow + 1)) {
     const dnp = cell(row, 'dnp').toLowerCase()
-    if (dnp && !['0', 'no', 'false'].includes(dnp)) continue
+    if (dnp && !['0', 'no', 'false', '否'].includes(dnp)) continue
+    if (/^(0|no|false|否)$/i.test(cell(row, 'populate'))) continue
     const refs = cell(row, 'refs')
-      .split(/[\s,;]+/)
+      .split(/[\s,;，；、]+/)
       .filter(Boolean)
     const mpn = cell(row, 'mpn')
-    const value = cell(row, 'value')
+    const supplierPn = cell(row, 'supplierPn')
+    const value = cell(row, 'value') || cell(row, 'comment') || cell(row, 'name')
     const footprint = shortFootprint(cell(row, 'footprint'))
-    const label = mpn || [value, footprint].filter(Boolean).join(' ')
+    const valueAndPackage = [value, footprint].filter(Boolean).join(' ')
+    const label = mpn || supplierPn || (value && valueAndPackage)
     if (!label) continue
-    const qty = parseCount(cell(row, 'qty')) ?? Math.max(refs.length, 1)
-    const existing = grouped.get(label.toUpperCase())
+    const quantity = parseCount(cell(row, 'qty'))
+    if (!refs.length && !quantity) continue
+    const qty = quantity ?? refs.length
+    const key = JSON.stringify([label.toUpperCase(), supplierPn.toUpperCase()])
+    const existing = grouped.get(key)
     if (existing) {
       existing.qty += qty
       existing.refList.push(...refs)
     } else {
-      grouped.set(label.toUpperCase(), { mpn: label, qty, refList: refs })
+      grouped.set(key, {
+        mpn: label, qty, refList: refs,
+        ...(supplierPn ? { supplierPn } : {}),
+        ...(valueAndPackage && (supplierPn || (mpn && columns.comment !== undefined))
+          ? { valueAndPackage } : {}),
+      })
     }
   }
   if (grouped.size === 0) throw new Error('The BOM file has no component rows.')
