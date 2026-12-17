@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useApp } from '../app/context'
 import type { PartFields } from '../domain/actions'
+import { categoryNames, matchingCategories } from '../domain/order'
 import type { Part } from '../domain/types'
-import { Button, Field, Input, TextArea } from './kit'
+import { Button, Field, Input, TextArea, cx } from './kit'
 
 /** A part as edited in a form: every field is text. */
 export interface PartDraft {
@@ -92,6 +94,100 @@ export function mergeIntoDraft(
   }
 }
 
+function CategoryField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { inv } = useApp()
+  const categories = useMemo(() => categoryNames(inv.parts.map((part) => part.category)), [inv.parts])
+  const matches = matchingCategories(categories, value)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const [tracked, setTracked] = useState(value)
+  if (value !== tracked) {
+    setTracked(value)
+    setActive(0)
+  }
+  const shown = open && matches.length > 0
+  const current = matches.length === 0 ? 0 : Math.min(Math.max(active, 0), matches.length - 1)
+  const listId = useId()
+  useEffect(() => {
+    if (!shown) return
+    document.getElementById(`${listId}-${current}`)?.scrollIntoView({ block: 'nearest' })
+  }, [shown, listId, current])
+  const choose = (name: string) => {
+    onChange(name)
+    setOpen(false)
+  }
+
+  return (
+    <div>
+      <label className="block">
+        <span className="mb-1 block text-sm font-medium text-muted">Category</span>
+        <Input
+          role="combobox"
+          aria-expanded={shown}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={shown ? `${listId}-${current}` : undefined}
+          value={value}
+          placeholder="e.g. Resistors"
+          autoComplete="off"
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onChange={(e) => {
+            onChange(e.target.value)
+            setOpen(true)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault()
+              if (!open) setOpen(true)
+              else if (matches.length > 0) setActive((i) => Math.min(Math.max(i, 0) + 1, matches.length - 1))
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault()
+              setActive((i) => Math.max(i - 1, 0))
+            } else if (e.key === 'Escape' && open) {
+              e.preventDefault()
+              e.stopPropagation()
+              setOpen(false)
+            } else if (e.key === 'Enter' && shown) {
+              e.preventDefault()
+              choose(matches[current])
+            }
+          }}
+        />
+      </label>
+      {shown ? (
+        <ul
+          id={listId}
+          role="listbox"
+          aria-label="Existing categories"
+          className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-line bg-surface"
+        >
+          {matches.map((name, index) => (
+            <li key={name}>
+              <button
+                type="button"
+                id={`${listId}-${index}`}
+                role="option"
+                aria-selected={index === current}
+                className={cx(
+                  'block min-h-11 w-full px-3 py-2 text-left',
+                  index === current ? 'bg-accent text-on-accent' : 'hover:bg-raised',
+                )}
+                onPointerDown={(e) => {
+                  e.preventDefault()
+                  choose(name)
+                }}
+              >
+                {name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 export function PartForm({
   draft,
   onChange,
@@ -131,13 +227,7 @@ export function PartForm({
             onChange={(e) => set({ manufacturer: e.target.value })}
           />
         </Field>
-        <Field label="Category">
-          <Input
-            value={draft.category}
-            onChange={(e) => set({ category: e.target.value })}
-            placeholder="e.g. Resistors"
-          />
-        </Field>
+        <CategoryField value={draft.category} onChange={(category) => set({ category })} />
       </div>
       <Field label="Tags" hint="Separate with commas.">
         <Input value={draft.tags} onChange={(e) => set({ tags: e.target.value })} />

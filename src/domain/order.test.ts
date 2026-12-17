@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareName, groupByCategory, sortByName } from './order'
+import { categoryNames, compareName, groupByCategory, matchingCategories, sortByName } from './order'
 
 describe('sortByName', () => {
   const boxes = [{ name: 'Box 10' }, { name: 'box 2' }, { name: 'Shelf' }]
@@ -18,6 +18,21 @@ describe('sortByName', () => {
       'Box 10',
       'box 2',
     ])
+  })
+})
+
+describe('category suggestions', () => {
+  const names = categoryNames(['Resistor', ' capacitor ', '', 'resistor', 'IC'])
+
+  it('lists each category once, A–Z, keeping the first spelling', () => {
+    expect(names).toEqual(['capacitor', 'IC', 'Resistor'])
+  })
+
+  it('offers every category when the field is empty, and matches as the user types', () => {
+    expect(matchingCategories(names, '')).toEqual(names)
+    expect(matchingCategories(names, 'res')).toEqual(['Resistor'])
+    expect(matchingCategories(names, 'Resistor')).toEqual([])
+    expect(matchingCategories(names, 'diode')).toEqual([])
   })
 })
 
