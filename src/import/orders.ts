@@ -146,15 +146,48 @@ export function pendingMatches(inv: Inventory, mpn?: string, distributorPn?: str
     keys.has(mpnKey(o.mpn)) || keys.has(mpnKey(o.distributorPn)))
 }
 
-// Store the complete export once, even when the CSV contains multiple orders.
-// Existing line IDs keep re-imports from duplicating stock or purchase history.
-export async function saveOrders(store: Store, entries: Purchase[], csv: string) {
-  const fileId = await sha256Hex(new TextEncoder().encode(csv))
+export interface OrderBatch {
+  lines: Purchase[]
+  sources: Map<string, string>
+  reports: { name: string; added: number; skipped: number; error?: string }[]
+}
+
+export async function readOrderBatch(files: Pick<File, 'name' | 'text'>[]): Promise<OrderBatch> {
+  const batch: OrderBatch = { lines: [], sources: new Map(), reports: [] }
+  const seen = new Set<string>()
+  // Parse one export at a time. The first occurrence of an overlapping line
+  // owns its CSV reference, including the row index within that file.
+  for (const file of files) {
+    const name = file.name
+    try {
+      const csv = await file.text()
+      const fileId = await sha256Hex(new TextEncoder().encode(csv))
+      const lines = await readPurchases(csv, name)
+      let added = 0
+      for (const line of lines) {
+        if (seen.has(line.id)) continue
+        seen.add(line.id)
+        batch.lines.push({ ...line, fileId })
+        added++
+      }
+      if (added) batch.sources.set(fileId, csv)
+      batch.reports.push({ name, added, skipped: lines.length - added })
+    } catch (e) {
+      batch.reports.push({ name, added: 0, skipped: 0, error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return batch
+}
+
+// Commit the entire selection in one transaction, including the original CSVs.
+export async function saveOrders(store: Store, entries: Purchase[], sources: Map<string, string>) {
   const importedAt = Date.now()
   await store.write([
-    { table: 'orderFiles', id: fileId, fields: { csv } },
+    ...Array.from(sources, ([id, csv]) => ({
+      table: 'orderFiles' as const, id, fields: { csv },
+    })),
     ...entries.map(({ id, ...fields }) => ({
-      table: 'orders' as const, id, fields: { ...fields, fileId, importedAt },
+      table: 'orders' as const, id, fields: { ...fields, importedAt },
     })),
   ])
 }

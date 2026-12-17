@@ -36,19 +36,25 @@ export async function saveFile(
 }
 
 /** Ask the user to choose a file. Resolves with null if they cancel. */
-export function pickFile(accept: string): Promise<File | null> {
+export async function pickFile(accept: string): Promise<File | null> {
+  return (await pickFiles(accept, false))[0] ?? null
+}
+
+/** Snapshot the selected files before removing the input. Cancellation returns an empty list. */
+export function pickFiles(accept: string, multiple = true): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
+    input.multiple = multiple
     input.accept = accept
     input.style.display = 'none'
     document.body.appendChild(input)
-    const done = (file: File | null) => {
+    const done = (files: File[]) => {
       input.remove()
-      resolve(file)
+      resolve(files)
     }
-    input.addEventListener('change', () => done(input.files?.[0] ?? null))
-    input.addEventListener('cancel', () => done(null))
+    input.addEventListener('change', () => done(Array.from(input.files ?? [])))
+    input.addEventListener('cancel', () => done([]))
     input.click()
   })
 }

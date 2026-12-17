@@ -2,9 +2,8 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { useState } from 'react'
 import { useApp } from '../../../app/context'
-import type { Purchase } from '../../../domain/types'
-import { groupOrders, planImport, readPurchases, saveOrders } from '../../../import/orders'
-import { pickFile, saveFile } from '../../../platform/files'
+import { groupOrders, planImport, readOrderBatch, saveOrders, type OrderBatch } from '../../../import/orders'
+import { pickFile, pickFiles, saveFile } from '../../../platform/files'
 import { exportZip, importZip } from '../../../sync/zip'
 import {
   Banner,
@@ -95,7 +94,7 @@ export function OrderImportSection() {
       <SectionTitle>Order history</SectionTitle>
       <Card className="space-y-3 p-4">
         <p className="text-sm text-muted">
-          Import a Digi-Key, Mouser or LCSC CSV. Browse all purchases in Orders.
+          Select one or more Digi-Key, Mouser or LCSC CSV files. Browse all purchases in Orders.
           Unmatched lines stay in pending intake until you confirm them.
         </p>
         <ImportOrdersButton />
@@ -104,28 +103,26 @@ export function OrderImportSection() {
   )
 }
 
-interface ImportData {
-  lines: Purchase[]
-  csv: string
-}
-
 export function ImportOrdersButton() {
   const toast = useToast()
-  const [data, setData] = useState<ImportData>()
+  const [data, setData] = useState<OrderBatch>()
+  const [reading, setReading] = useState(false)
   const choose = async () => {
     try {
-      const file = await pickFile('.csv,text/csv,text/plain')
-      if (!file) return
-      const csv = await file.text()
-      setData({ lines: await readPurchases(csv, file.name), csv })
+      const files = await pickFiles('.csv,text/csv,text/plain')
+      if (!files.length) return
+      setReading(true)
+      setData(await readOrderBatch(files))
     } catch (e) {
       toast(errorText(e), 'error')
+    } finally {
+      setReading(false)
     }
   }
 
   return (
     <>
-      <Button icon="upload" onClick={choose}>Import orders from CSV</Button>
+      <Button icon="upload" busy={reading} onClick={choose}>Import CSV files</Button>
       {data && createPortal(
         <OrderImportSheet {...data} onClose={() => setData(undefined)} />,
         document.body,
@@ -134,7 +131,7 @@ export function ImportOrdersButton() {
   )
 }
 
-function OrderImportSheet({ lines, csv, onClose }: ImportData & { onClose: () => void }) {
+function OrderImportSheet({ lines, sources, reports, onClose }: OrderBatch & { onClose: () => void }) {
   const navigate = useNavigate()
   const { store, inv } = useApp()
   const toast = useToast()
@@ -148,7 +145,7 @@ function OrderImportSheet({ lines, csv, onClose }: ImportData & { onClose: () =>
   const run = async () => {
     setBusy(true)
     try {
-      await saveOrders(store, entries, csv)
+      await saveOrders(store, entries, sources)
       toast(`Imported ${entries.length} order lines · ${entries.length - matched} pending`)
       onClose()
       navigate(groups.length === 1 ? `/orders/${entries[0].id}` : '/orders')
@@ -162,12 +159,27 @@ function OrderImportSheet({ lines, csv, onClose }: ImportData & { onClose: () =>
   return (
     <Sheet title="Import orders" onClose={busy ? () => {} : onClose}>
       <div className="space-y-3">
-        <p className="break-words">{lines[0].fileName}</p>
-        <p>{matched} matched · {entries.length - matched} pending intake</p>
+        <ul className="max-h-48 space-y-2 overflow-y-auto text-sm">
+          {reports.map(({ name, added, skipped, error }, index) => (
+            <li key={index} className="break-words">
+              <p className="font-medium">{name}</p>
+              {error ? <p className="text-danger">Skipped · {error}</p> : (
+                <p className="text-muted">
+                  {added} {added === 1 ? 'line' : 'lines'}
+                  {skipped > 0 && ` · ${skipped} already included from another file`}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+        {reports.some((r) => r.error) && (
+          <Banner tone="warn">{entries.length ? 'Only valid files will be imported.' : 'No valid order files selected.'}</Banner>
+        )}
+        <p>{groups.length} {groups.length === 1 ? 'order' : 'orders'} · {matched} matched · {entries.length - matched} pending intake</p>
         {repeated > 0 && <p>{repeated} existing {repeated === 1 ? 'line' : 'lines'} will be refreshed without duplicating purchases.</p>}
-        <Banner tone="info">The full CSV will be saved with your library, including any personal details. Stock and locations will stay the same.</Banner>
+        <Banner tone="info">Full CSV files will be saved with your library, including any personal details. Stock and locations will stay the same.</Banner>
         <div className="flex gap-2">
-          <Button variant="primary" busy={busy} onClick={run}>
+          <Button variant="primary" busy={busy} disabled={!entries.length} onClick={run}>
             Import {entries.length} order {entries.length === 1 ? 'line' : 'lines'}
           </Button>
           <Button variant="ghost" disabled={busy} onClick={onClose}>

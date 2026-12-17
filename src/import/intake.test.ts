@@ -4,7 +4,7 @@ import { createPart, recordBag } from '../domain/actions'
 import { buildInventory } from '../domain/inventory'
 import { buildIndex, search } from '../search'
 import { exportZip, importZip } from '../sync/zip'
-import { groupOrders, matchesOrder, parseOrderTable, pendingMatches, planImport, readPurchases, saveOrders } from './orders'
+import { groupOrders, matchesOrder, parseOrderTable, pendingMatches, planImport, readOrderBatch, readPurchases, saveOrders } from './orders'
 
 async function inventory(store: Store) {
   return buildInventory([], await store.db.parts.toArray(), await store.db.stock.toArray(),
@@ -22,7 +22,7 @@ const csv = [
 it('keeps history separate from stock, links only confirmed lines and restores both states', async () => {
   const store = await Store.open('intake')
   const timer = await createPart(store, { mpn: 'ne555' })
-  const lines = await readPurchases(csv, 'orders.csv')
+  const { lines, sources } = await readOrderBatch([{ name: 'orders.csv', text: async () => csv }])
   const entries = planImport(await inventory(store), lines)
   await store.write(entries.map(({ id, ...fields }) => ({ table: 'orders', id, fields })))
   const inv = await inventory(store)
@@ -55,7 +55,7 @@ it('keeps history separate from stock, links only confirmed lines and restores b
   const refresh = planImport(after, lines)
   expect(refresh[2].partId).toBe(partId)
   expect(refresh[3].partId).toBeUndefined()
-  await saveOrders(restored, refresh, csv)
+  await saveOrders(restored, refresh, sources)
   expect((await inventory(restored)).pendingOrders).toHaveLength(1)
 })
 
@@ -88,12 +88,12 @@ it('saves and refreshes a fully stocked order with every CSV field and no extra 
       part: { mpn, description: 'Precision sensor' }, locationId: 'box', qty: 3,
     })
   }
-  const lines = await readPurchases(source, 'stocked.csv')
+  const { lines, sources } = await readOrderBatch([{ name: 'stocked.csv', text: async () => source }])
   for (let i = 0; i < 2; i++) {
     const entries = planImport(await inventory(store), lines)
     expect(entries).toHaveLength(2)
     expect(entries.every((o) => o.partId)).toBe(true)
-    await saveOrders(store, entries, source)
+    await saveOrders(store, entries, sources)
   }
   const copy = await Store.open('stocked-copy')
   await importZip(copy, (await exportZip(store)).zip)
@@ -116,4 +116,44 @@ it('groups all lines with no order number by file and splits mixed order histori
   const lines = await readPurchases(csv, 'orders.csv')
   expect(groupOrders(lines)).toHaveLength(4)
   expect(groupOrders(lines.map((o) => ({ ...o, orderNumber: undefined })))).toHaveLength(1)
+})
+
+it('imports overlapping exports together and keeps the correct source row for each purchase', async () => {
+  const store = await Store.open('multi-csv')
+  const partId = await createPart(store, { mpn: 'AA1' })
+  const header = 'Order #,MPN,Qty,Lot\n'
+  const first = header + '10,AA1,8,red'
+  const second = header + '10,AA1,8,red\n11,BB2,6,blue'
+  const batch = await readOrderBatch([
+    { name: 'one.csv', text: async () => first },
+    { name: 'bad.csv', text: async () => 'unrecognized' },
+    { name: 'two.csv', text: async () => second },
+    { name: 'duplicate.csv', text: async () => first },
+  ])
+  expect(batch.reports.map((r) => r.added)).toEqual([1, 0, 1, 0])
+  expect(batch.reports[1].error).toMatch(/order columns/)
+  expect(batch.reports[2].skipped).toBe(1)
+  expect(batch.reports[3].skipped).toBe(1)
+  const entries = planImport(await inventory(store), batch.lines)
+  await saveOrders(store, entries, batch.sources)
+  const inv = await inventory(store)
+  expect(groupOrders(inv.orders)).toHaveLength(2)
+  expect(inv.stock).toHaveLength(0)
+  expect(inv.ordersByPart.get(partId)).toMatchObject([{ fileName: 'one.csv', lineIndex: 0 }])
+  expect(inv.pendingOrders).toMatchObject([{ fileName: 'two.csv', lineIndex: 1 }])
+  expect(await store.db.orderFiles.count()).toBe(2)
+  for (const o of inv.orders) {
+    const file = await store.db.orderFiles.get(o.fileId!)
+    expect(parseOrderTable(file!.csv)[o.lineIndex!].line.mpn).toBe(o.mpn)
+  }
+})
+
+it('reports unreadable and invalid files without preparing any writes', async () => {
+  const batch = await readOrderBatch([
+    { name: 'empty.csv', text: async () => '' },
+    { name: 'missing.csv', text: async () => { throw new Error('Cannot read') } },
+  ])
+  expect(batch.lines).toEqual([])
+  expect(batch.sources.size).toBe(0)
+  expect(batch.reports.every((r) => r.error)).toBe(true)
 })
