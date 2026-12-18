@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { recordBag, updateStock } from '../domain/actions'
+import { recordBag, updatePart, updateStock } from '../domain/actions'
 import { saveBagPhotos } from '../domain/bagPhotos'
-import { buildInventory } from '../domain/inventory'
+import { buildInventory, partPhotoHash } from '../domain/inventory'
 import { Store } from '../db/store'
 import { TABLE_NAMES } from '../domain/types'
 import { utf8 } from '../util/crypto'
@@ -447,4 +447,30 @@ it('saves, syncs, backs up and removes individual bag photos independently of th
   expect(refs.has(second)).toBe(true)
   expect(refs.has(labelPhotoBlob)).toBe(true)
   expect(refs.size).toBe(3)
+})
+
+it('keeps a selected close-up across bag deletion, sync and restore, then reverts to the catalog image', async () => {
+  const desktop = await device()
+  const phone = await device()
+  const cloud = new MemoryProvider()
+  const imageBlob = await desktop.putBlob(new Uint8Array([1]))
+  const close = new Uint8Array([2])
+  const thumbnailBlob = await desktop.putBlob(close)
+  const { partId, stockId } = await recordBag(desktop, buildInventory([], [], [], []), {
+    part: { mpn: 'NE555P', imageBlob }, locationId: 'box', closeUpPhotoBlobs: [thumbnailBlob],
+  })
+  await updatePart(desktop, partId, { thumbnailBlob })
+  await desktop.remove('stock', stockId)
+  expect((await syncOnce(desktop, cloud)).blobsUploaded).toBe(2)
+  await syncOnce(phone, cloud)
+  expect(partPhotoHash(await phone.db.parts.get(partId), [])).toBe(thumbnailBlob)
+  const restored = await device()
+  await importZip(restored, (await exportZip(phone)).zip)
+  expect(await restored.getBlob(thumbnailBlob)).toEqual(close)
+  expect(partPhotoHash(await restored.db.parts.get(partId), [])).toBe(thumbnailBlob)
+  await updatePart(phone, partId, { thumbnailBlob: undefined })
+  await syncOnce(phone, cloud)
+  await syncOnce(desktop, cloud)
+  expect(partPhotoHash(await desktop.db.parts.get(partId), [])).toBe(imageBlob)
+  expect(await desktop.referencedBlobs()).toEqual(new Set([imageBlob]))
 })

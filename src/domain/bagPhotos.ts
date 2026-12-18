@@ -1,3 +1,4 @@
+import type { Part } from './types'
 import type { Store } from '../db/store'
 
 export type BagPhoto = string | Uint8Array
@@ -17,4 +18,19 @@ export async function saveBagPhotos(store: Store, photos: BagPhotos) {
     ...(photos.bagPhotoBlobs && { bagPhotoBlobs: await save(photos.bagPhotoBlobs) }),
     ...(photos.closeUpPhotoBlobs && { closeUpPhotoBlobs: await save(photos.closeUpPhotoBlobs) }),
   }
+}
+
+type Thumbnail = Pick<Part, 'thumbnailBlob' | 'thumbnailSourceHash'>
+
+export function cropSource(part: Thumbnail, selected: string) {
+  return selected === part.thumbnailBlob ? part.thumbnailSourceHash ?? selected : selected
+}
+
+/** Display and send the same bytes. A saved crop can outlive its source bag. */
+export function searchCloseUps(
+  part: Thumbnail, originals: string[], selected: string, draft?: Uint8Array,
+): BagPhoto[] {
+  if (!selected) return originals
+  const source = cropSource(part, selected)
+  return [draft ?? selected, ...originals.filter(hash => hash !== selected && hash !== source)]
 }

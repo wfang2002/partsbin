@@ -33,6 +33,10 @@ export interface Part {
   datasheetUrl?: string
   sources?: string[]
   imageBlob?: BlobRef
+  /** User-selected close-up, independent of the catalog image and original bag. */
+  thumbnailBlob?: BlobRef
+  /** Identifies the original bag photo replaced by this crop in AI Search. */
+  thumbnailSourceHash?: string
   tags: string[]
   ocrText?: string
   source?: PartSource
@@ -121,7 +125,7 @@ export const TABLE_NAMES: TableName[] = [
 /** Fields that hold a BlobRef, per table. */
 export const BLOB_FIELDS: Record<TableName, string[]> = {
   locations: ['photoBlob'],
-  parts: ['imageBlob'],
+  parts: ['imageBlob', 'thumbnailBlob'],
   stock: ['labelPhotoBlob', 'bagPhotoBlobs', 'closeUpPhotoBlobs'],
   projects: [],
   orders: [],

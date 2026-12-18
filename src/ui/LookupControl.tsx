@@ -20,6 +20,8 @@ export function LookupControl({
   mpn,
   description = '',
   closeUps = [],
+  cropping = false,
+  preferredCloseUp,
   onApply,
   autoMpn,
   lcsc,
@@ -30,6 +32,8 @@ export function LookupControl({
   mpn: string
   description?: string
   closeUps?: BagPhoto[]
+  cropping?: boolean
+  preferredCloseUp?: BagPhoto
   /** Must not depend on values from the render it was created in. */
   onApply: (info: PartInfo) => void
   /** Look this part number up without being asked. */
@@ -46,7 +50,13 @@ export function LookupControl({
   const { store } = useApp()
   const [useNumber, setUseNumber] = useState(true)
   const [useDescription, setUseDescription] = useState(false)
+  // Preserve the opt-in when a newly applied crop replaces the first preview.
   const [selected, setSelected] = useState<BagPhoto>()
+  const [previous, setPrevious] = useState(preferredCloseUp)
+  if (previous !== preferredCloseUp) {
+    setPrevious(preferredCloseUp)
+    if (selected) setSelected(preferredCloseUp ?? closeUps[0])
+  }
   const photo = ai?.gemini && selected && closeUps.includes(selected) ? selected : undefined
   const selectedNumber = useNumber ? mpn.trim() : ''
   const detail = useDescription ? description.trim() : ''
@@ -179,7 +189,7 @@ export function LookupControl({
         </Button>
         {ai && (
           <Button small icon="sparkle" busy={busy === 'ai'}
-            disabled={!!busy || !(selectedNumber || detail || photo)} onClick={() => run('ai', selectedNumber)}>
+            disabled={!!busy || !!(photo && cropping) || !(selectedNumber || detail || photo)} onClick={() => run('ai', selectedNumber)}>
             AI Search
           </Button>
         )}
@@ -218,7 +228,9 @@ export function LookupControl({
           </div>}
           <p className="text-xs text-muted">
             {!ai.gemini ? 'Set up Gemini to use a close-up.' : !closeUps.length
-              ? 'Add a close-up to a bag to use it here.' : 'Only the selected close-up goes to Gemini.'}
+              ? 'Add a close-up to a bag to use it here.' : cropping && photo
+                ? 'Apply or cancel the crop before searching with a photo.'
+                : 'Only the highlighted image goes to Gemini.'}
             {ai.openai && ' Web fallback may send selected text or a recognized number to OpenAI.'}
           </p>
         </fieldset>

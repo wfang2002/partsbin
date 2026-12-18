@@ -4,8 +4,9 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useApp } from '../../app/context'
 import { savePartImage, partFieldsFromInfo } from '../../app/services'
+import { searchCloseUps, cropSource } from '../../domain/bagPhotos'
 import { deletePart, updatePart } from '../../domain/actions'
-import { formatQty, partTitle, pathLabel, totalQty } from '../../domain/inventory'
+import { formatQty, partPhotoHash, partTitle, pathLabel, totalQty } from '../../domain/inventory'
 import type { Part, Stock } from '../../domain/types'
 import type { PartInfo } from '../../enrich/lookup'
 import { openExternal } from '../../platform/open'
@@ -17,6 +18,9 @@ import {
   mergeIntoDraft,
   type PartDraft,
 } from '../PartForm'
+import type { Crop } from '../../platform/thumbnail'
+import { ThumbnailCrop } from '../ThumbnailCrop'
+import { toBase64 } from '../../util/crypto'
 import { Photo } from '../Photo'
 import { StockEditor } from '../StockEditor'
 import {
@@ -97,7 +101,7 @@ export function PartPage() {
               {part.mpn && part.description ? <p className="mt-2">{part.description}</p> : null}
             </div>
             <Photo
-              hash={part.imageBlob}
+              hash={partPhotoHash(part, stock)}
               alt={`Picture of ${partTitle(part)}`}
               zoomable
               className="size-20 rounded-lg"
@@ -239,6 +243,16 @@ export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => vo
   const [draft, setDraft] = useState<PartDraft>(() => draftFromPart(part))
   const [found, setFound] = useState<PartInfo>()
   const [saving, setSaving] = useState(false)
+  const bags = inv.stockByPart.get(part.id) ?? []
+  const closeUps = [...new Set(bags.flatMap(bag => bag.closeUpPhotoBlobs ?? []))]
+  const [cropping, setCropping] = useState(false)
+  const [cropped, setCropped] = useState<{ bytes: Uint8Array; crop: Crop }>()
+  const [choice, setChoice] = useState<string>()
+  const selected = choice ?? part.thumbnailBlob ?? ''
+  // Keep the pinned photo selectable even if its original bag has been removed.
+  const options = [...closeUps]
+  if (part.thumbnailBlob && !options.includes(part.thumbnailBlob)) options.push(part.thumbnailBlob)
+  const defaultPhoto = partPhotoHash({ imageBlob: part.imageBlob }, bags)
 
   const save = async () => {
     setSaving(true)
@@ -254,6 +268,13 @@ export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => vo
         // Keep a picture only if the part has none yet.
         if (!part.imageBlob) fields.imageBlob = await savePartImage(store, found)
       }
+      if (cropped) {
+        fields.thumbnailBlob = await store.putBlob(cropped.bytes)
+        fields.thumbnailSourceHash = cropSource(part, selected)
+      } else if (choice !== undefined && choice !== part.thumbnailBlob) {
+        fields.thumbnailBlob = choice || undefined
+        fields.thumbnailSourceHash = undefined
+      }
       await updatePart(store, part.id, fields)
       onClose()
     } catch (e) {
@@ -265,6 +286,47 @@ export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => vo
 
   return (
     <Sheet title="Edit part" onClose={onClose}>
+      {options.length > 0 && (
+        <fieldset className="mb-4" disabled={saving}>
+          <legend className="mb-2 text-sm font-medium">Part thumbnail</legend>
+          <div className="flex flex-wrap gap-2">
+            {['', ...options].map((hash, index) => {
+              const label = index === 0 ? 'Default' : closeUps.includes(hash) ? 'Close-up ' + index : 'Saved thumbnail'
+              return (
+                <label key={hash} className={'flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-2 text-xs ' +
+                  (selected === hash ? 'border-accent bg-raised' : 'border-line')}>
+                  {cropped && selected === hash
+                    ? <img src={'data:image/jpeg;base64,' + toBase64(cropped.bytes)} alt="Cropped preview" className="size-20 rounded-lg" />
+                    : hash || defaultPhoto
+                    ? <Photo hash={hash || defaultPhoto} alt="" fit="contain" className="size-20 rounded-lg" />
+                    : <span className="grid size-20 place-items-center"><Icon name="box" /></span>}
+                  <span className="flex items-center gap-1">
+                    <input type="radio" name="part-thumbnail" className="accent-accent"
+                      value={hash} checked={selected === hash} disabled={cropping} onChange={() => {
+                        setCropped(undefined)
+                        setChoice(hash)
+                      }} />
+                    {label}
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+          <p className="mt-1 text-xs text-muted">A selected close-up stays with this part even if you remove the bag.</p>
+          {selected && (cropping ? (
+            <ThumbnailCrop key={selected} hash={selected} initial={cropped?.crop} onCancel={() => setCropping(false)}
+              onApply={(bytes, crop) => {
+                setCropped({ bytes, crop })
+                setCropping(false)
+              }} />
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button small onClick={() => setCropping(true)}>Crop and rotate</Button>
+              {cropped && <Button small variant="ghost" onClick={() => setCropped(undefined)}>Undo crop</Button>}
+            </div>
+          ))}
+        </fieldset>
+      )}
       <PartForm
         draft={draft}
         onChange={setDraft}
@@ -273,7 +335,9 @@ export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => vo
             allowAiSetup
             mpn={draft.mpn}
             description={draft.description}
-            closeUps={(inv.stockByPart.get(part.id) ?? []).flatMap(bag => bag.closeUpPhotoBlobs ?? [])}
+            closeUps={searchCloseUps(part, closeUps, selected, cropped?.bytes)}
+            preferredCloseUp={cropped?.bytes ?? (selected || undefined)}
+            cropping={cropping}
             keepPhoto={Boolean(part.imageBlob)}
             onApply={(info) => {
               setFound(info)
@@ -283,7 +347,7 @@ export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => vo
         }
       />
       <div className="mt-4 flex gap-2">
-        <Button variant="primary" busy={saving} onClick={save}>
+        <Button variant="primary" busy={saving} disabled={cropping} onClick={save}>
           Save
         </Button>
         <Button variant="ghost" onClick={onClose}>
