@@ -14,12 +14,29 @@ export interface SecretStore {
   remove(key: string): Promise<void>
 }
 
+// Overlapping renders and sync can request the same item while macOS is
+// waiting for authorization. Share just the in-flight read, never cache a password.
+const pending = new Map<string, Promise<string | undefined>>()
 const desktopSecrets: SecretStore = {
-  async get(key) {
-    return (await invoke<string | null>('secret_get', { key })) ?? undefined
+  get(key) {
+    const existing = pending.get(key)
+    if (existing) return existing
+    const read = invoke<string | null>('secret_get', { key })
+      .then(value => value ?? undefined)
+      .finally(() => {
+        if (pending.get(key) === read) pending.delete(key)
+      })
+    pending.set(key, read)
+    return read
   },
-  set: (key, value) => invoke('secret_set', { key, value }),
-  remove: (key) => invoke('secret_delete', { key }),
+  set(key, value) {
+    pending.delete(key)
+    return invoke('secret_set', { key, value })
+  },
+  remove(key) {
+    pending.delete(key)
+    return invoke('secret_delete', { key })
+  },
 }
 
 const iosSecrets: SecretStore = {

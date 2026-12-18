@@ -1,7 +1,7 @@
 {
   "name": "partsbin",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "scripts": {
     "assets": "node scripts/copy-ocr-assets.mjs",
@@ -11,7 +11,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "desktop": "tauri dev",
-    "desktop:build": "tauri build",
+    "desktop:build": "node scripts/build-desktop.mjs",
     "ios": "npm run build && cap sync ios && cap open ios"
   },
   "dependencies": {

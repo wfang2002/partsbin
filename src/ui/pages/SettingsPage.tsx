@@ -1,3 +1,4 @@
+import { version } from '../../../package.json'
 import { useApp } from '../../app/context'
 import { platformKind } from '../../platform/env'
 import { Card, PageHeader, SectionTitle, count } from '../kit'
@@ -29,6 +30,7 @@ export function SettingsPage() {
             {count(inv.locations.length, 'place')}, {count(inv.projects.length, 'project')}
           </p>
           <p>{PLATFORM_NAME[platformKind]}</p>
+          <p>Version {version}</p>
           <p>Device ID {store.deviceId}</p>
         </Card>
       </div>

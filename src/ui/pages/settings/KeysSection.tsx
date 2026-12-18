@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { listOpenAiModels } from '../../../ai/client'
 import { useApp, useSetting } from '../../../app/context'
 import { KEYS, lookupOnline } from '../../../app/services'
@@ -24,26 +24,32 @@ function useSecrets<K extends string>(keys: readonly K[]) {
     () => Object.fromEntries(keys.map((k) => [k, ''])) as Record<K, string>,
   )
   const [loaded, setLoaded] = useState(false)
-  const joined = keys.join('|')
+  const saved = useRef(values)
+  const toast = useToast()
   useEffect(() => {
     let cancelled = false
     void Promise.all(keys.map(async (k) => [k, (await secrets.get(k)) ?? ''] as const)).then(
       (entries) => {
         if (cancelled) return
-        setValues(Object.fromEntries(entries) as Record<K, string>)
+        saved.current = Object.fromEntries(entries) as Record<K, string>
+        setValues(saved.current)
         setLoaded(true)
+      },
+      () => {
+        if (!cancelled) toast('Could not access saved keys. Check Keychain access and reopen Settings.', 'error')
       },
     )
     return () => {
       cancelled = true
     }
-    // The joined names stand for the list of keys.
-  }, [joined])
+  }, [keys, toast])
   const save = async () => {
     for (const key of keys) {
       const value = values[key].trim()
+      if (value === saved.current[key]) continue
       if (value) await secrets.set(key, value)
       else await secrets.remove(key)
+      saved.current = { ...saved.current, [key]: value }
     }
   }
   const set = (key: K, value: string) => setValues((current) => ({ ...current, [key]: value }))
@@ -79,7 +85,7 @@ const LOOKUP_KEYS = [KEYS.digikeyClientId, KEYS.digikeyClientSecret, KEYS.mouser
 
 export function LookupSection() {
   const toast = useToast()
-  const { values, set, save } = useSecrets(LOOKUP_KEYS)
+  const { values, set, save, loaded } = useSecrets(LOOKUP_KEYS)
   const [testMpn, setTestMpn] = useState('NE555P')
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<{ tone: 'ok' | 'warn'; text: string }>()
@@ -157,7 +163,7 @@ export function LookupSection() {
           value={values[KEYS.mouserApiKey]}
           onChange={(v) => set(KEYS.mouserApiKey, v)}
         />
-        <Button variant="primary" onClick={saveKeys}>
+        <Button variant="primary" disabled={!loaded} onClick={saveKeys}>
           Save keys
         </Button>
         <div className="flex items-end gap-2 border-t border-line pt-3">
@@ -166,7 +172,7 @@ export function LookupSection() {
               <Input value={testMpn} onChange={(e) => setTestMpn(e.target.value)} />
             </Field>
           </div>
-          <Button busy={testing} disabled={!testMpn.trim()} onClick={test}>
+          <Button busy={testing} disabled={!loaded || !testMpn.trim()} onClick={test}>
             Test
           </Button>
         </div>
