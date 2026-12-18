@@ -45,7 +45,23 @@ export class Store {
     }
     store.deviceId = deviceId
     store.hlc = new Hlc(deviceId, await store.getMeta<string>('hlc'), now)
+    await store.migrateInbox()
     return store
+  }
+
+  /** Older clients kept labels without clocks and skipped inbox rows in remote files. */
+  private async migrateInbox() {
+    const { db } = this
+    const key = 'sync.inboxMigrated'
+    await db.transaction('rw', db.tables, async () => {
+      if (await this.getMeta(key)) return
+      const legacy = await db.inbox.filter(item => !item._clocks).toArray()
+      await this.write(legacy.map(item => ({ table: 'inbox', id: item.id, fields: item })))
+      // Replay the cloud library once in case an older client already saw the files.
+      await db.ingested.clear()
+      await this.setMeta('sync.covered', {})
+      await this.setMeta(key, true)
+    })
   }
 
   /** Called after every local change; used to schedule a sync. */
@@ -217,29 +233,41 @@ export class Store {
   // ---- Labels waiting to be confirmed ------------------------------------
 
   async listInbox(): Promise<InboxItem[]> {
-    return this.db.inbox.orderBy('createdAt').toArray()
+    const rows = await this.db.inbox.orderBy('createdAt').filter(row => !row.deleted).toArray()
+    return rows.map(({ _clocks, deleted: _deleted, ...item }) => item)
   }
 
   async getInbox(id: string): Promise<InboxItem | undefined> {
-    return this.db.inbox.get(id)
+    const row = await this.db.inbox.get(id)
+    if (!row || row.deleted) return
+    const { _clocks, deleted: _deleted, ...item } = row
+    return item
   }
 
   async saveInbox(item: InboxItem): Promise<void> {
-    await this.db.inbox.put(item)
+    // Recognition can finish after another device confirmed the label.
+    // Never write a deletion flag back from a stale recognition result.
+    await this.put('inbox', item.id, item)
   }
 
-  /**
-   * Drop a waiting label. The photo stays when it now belongs to a saved bag,
-   * or when `keepBlob` is set.
-   */
-  async removeInbox(id: string, keepBlob = false): Promise<void> {
-    const item = await this.db.inbox.get(id)
-    if (!item) return
-    await this.db.inbox.delete(id)
-    if (keepBlob) return
-    const stillUsed = await this.db.inbox.filter((row) => row.photoHash === item.photoHash).count()
-    if (stillUsed > 0) return
-    if ((await this.referencedBlobs()).has(item.photoHash)) return
-    await this.db.blobs.delete(item.photoHash)
+  /** Commit the new inventory rows and consume this label together. */
+  async confirmInbox(id: string, changes: Change[]) {
+    await this.db.transaction('rw', this.db.tables, async () => {
+      const item = await this.getInbox(id)
+      if (!item) throw new Error('This label has already been confirmed or discarded.')
+      const stock = changes.find(change => change.table === 'stock')
+      if (!stock) throw new Error('A confirmed label needs a bag.')
+      stock.fields = { ...stock.fields, labelPhotoBlob: item.photoHash }
+      await this.write([...changes, { table: 'inbox', id, fields: { deleted: true } }])
+    })
+  }
+
+  async removeInbox(id: string): Promise<void> {
+    await this.db.transaction('rw', this.db.tables, async () => {
+      const item = await this.getInbox(id)
+      if (!item) return
+      await this.remove('inbox', id)
+      if (!(await this.referencedBlobs()).has(item.photoHash)) await this.db.blobs.delete(item.photoHash)
+    })
   }
 }

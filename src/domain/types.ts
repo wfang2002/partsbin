@@ -1,3 +1,5 @@
+import type { InboxItem } from './inbox'
+
 /** SHA-256 (hex) of a JPEG held in the blob store. */
 export type BlobRef = string
 
@@ -112,6 +114,7 @@ export interface TableTypes {
   projects: Project
   orderFiles: { id: string; csv: string }
   orders: Purchase
+  inbox: InboxItem
 }
 
 export type TableName = keyof TableTypes
@@ -123,6 +126,7 @@ export const TABLE_NAMES: TableName[] = [
   'projects',
   'orders',
   'orderFiles',
+  'inbox',
 ]
 
 /** Fields that hold a BlobRef, per table. */
@@ -133,4 +137,5 @@ export const BLOB_FIELDS: Record<TableName, string[]> = {
   projects: [],
   orders: [],
   orderFiles: [],
+  inbox: ['photoHash'],
 }

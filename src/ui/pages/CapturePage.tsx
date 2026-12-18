@@ -1,6 +1,7 @@
 import { pendingMatches } from '../../import/orders'
 import { OrderDetails } from '../OrderDetails'
-import { useEffect, useRef, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { readLabelWithAi } from '../../ai/label'
 import { useApp, useSetting } from '../../app/context'
@@ -64,6 +65,7 @@ const LABEL_SOURCE: Record<ParsedLabel['source'], string> = {
 /** What is known about the bag being recorded. */
 interface Capture {
   id: string
+  awaitingReading?: boolean
   photos?: BagPhotos
   draft: PartDraft
   distributorPn?: string
@@ -109,7 +111,7 @@ function newCapture(): Capture {
 }
 
 export function CapturePage() {
-  const { inv, store } = useApp()
+  const { inv, store, sync } = useApp()
   const navigate = useNavigate()
   const toast = useToast()
   const [params] = useSearchParams()
@@ -128,7 +130,7 @@ export function CapturePage() {
   const [fixedQuantity, setFixedQuantity] = useState<Quantity>({})
   const [reading, setReading] = useState(false)
   const [shooting, setShooting] = useState(false)
-  const [inbox, setInbox] = useState<InboxItem[]>([])
+  const inbox = useLiveQuery(() => store.listInbox(), [store]) ?? []
   /** Waiting label currently open for confirmation. */
   const [reviewId, setReviewId] = useState<string | null>(null)
   const reviewIdRef = useRef<string | null>(null)
@@ -137,15 +139,8 @@ export function CapturePage() {
   const [saving, setSaving] = useState(false)
   const [session, setSession] = useState<{ partId: string; title: string; where: string }[]>([])
 
-  useEffect(() => {
-    let live = true
-    void store.listInbox().then((rows) => {
-      if (live) setInbox(rows)
-    })
-    return () => {
-      live = false
-    }
-  }, [store])
+  // Pick up photos sent by another device when opening Add.
+  useEffect(() => { sync.schedule(500) }, [sync])
 
   // Free the preview image when it is replaced or the page closes.
   const photoUrl = capture?.photoUrl
@@ -189,6 +184,7 @@ export function CapturePage() {
       {
         ...newCapture(),
         id: item.id,
+        awaitingReading: item.state === 'reading',
         warnings: item.warnings,
         ocrText: item.ocrText,
         photoJpeg,
@@ -217,15 +213,20 @@ export function CapturePage() {
     }
   }
 
-  const rememberReading = (id: string, next: InboxItem) => {
-    setInbox((rows) => rows.map((row) => (row.id === id ? next : row)))
+  const activeLabel = inbox.find(item => item.id === reviewId)
+  const reviewGone = !!reviewId && !activeLabel && !saving
+  const readingArrived = useEffectEvent((next: InboxItem) => {
+    const id = next.id
     if (reviewEdited.current || reviewIdRef.current !== id) return
     setCapture((current) =>
-      current?.photoJpeg && current.photoUrl
+      current?.id === id && current.photoJpeg && current.photoUrl
         ? { ...captureFromItem(next, current.photoJpeg, current.photoUrl), photos: current.photos }
         : current,
     )
-  }
+  })
+  useEffect(() => {
+    if (activeLabel?.state === 'ready' && capture?.awaitingReading) readingArrived(activeLabel)
+  }, [activeLabel, capture?.awaitingReading])
 
   const finishReading = async (id: string, image: LabelImage) => {
     try {
@@ -233,9 +234,7 @@ export function CapturePage() {
       const current = await store.getInbox(id)
       if (!current) return
       const next = applyReading(current, result)
-      if (!(await store.getInbox(id))) return
       await store.saveInbox(next)
-      rememberReading(id, next)
     } catch (e) {
       const current = await store.getInbox(id)
       if (!current) return
@@ -245,7 +244,6 @@ export function CapturePage() {
         warnings: [...current.warnings, errorText(e)],
       }
       await store.saveInbox(next)
-      rememberReading(id, next)
     }
   }
 
@@ -254,7 +252,6 @@ export function CapturePage() {
     const photoHash = await store.putBlob(photoJpeg)
     const item = newInboxItem(newId(), placeId, photoHash)
     await store.saveInbox(item)
-    setInbox((rows) => [...rows, item])
     void finishReading(item.id, image)
   }
 
@@ -273,6 +270,7 @@ export function CapturePage() {
         added += 1
       }
       if (added > 0) {
+        sync.schedule(0)
         toast(
           added === 1
             ? 'Saved 1 label. Confirm it when you are ready.'
@@ -289,7 +287,9 @@ export function CapturePage() {
   const openReview = async (item: InboxItem) => {
     const data = await store.getBlob(item.photoHash)
     if (!data) {
-      toast('That label photo is no longer on this device.', 'error')
+      sync.schedule(0)
+      toast('The label photo has not downloaded yet. Sync and try again.', 'error')
+      closeReview()
       return
     }
     reviewEdited.current = false
@@ -312,7 +312,6 @@ export function CapturePage() {
   }
 
   const showNext = async (rest: InboxItem[]) => {
-    setInbox(rest)
     if (rest[0]) await openReview(rest[0])
     else closeReview()
   }
@@ -323,7 +322,7 @@ export function CapturePage() {
       return
     }
     await store.removeInbox(reviewId)
-    await showNext((await store.listInbox()).filter((row) => row.id !== reviewId))
+    await showNext(await store.listInbox())
   }
 
   const photograph = async () => {
@@ -437,8 +436,7 @@ export function CapturePage() {
           ? undefined : capture.found
         if (found?.sources?.length) part.sources = found.sources
         part.source = found?.source ?? (capture.usedAi ? 'ai' : 'manual')
-        if (reviewId) labelPhotoBlob = (await store.getInbox(reviewId))?.photoHash
-        else if (capture.photoJpeg) labelPhotoBlob = await store.putBlob(capture.photoJpeg)
+        if (!reviewId && capture.photoJpeg) labelPhotoBlob = await store.putBlob(capture.photoJpeg)
         const known = fixedPart ?? findPartByMpn(inv, part.mpn)
         if (!known?.imageBlob) {
           part.imageBlob = await savePartImage(store, found)
@@ -446,6 +444,7 @@ export function CapturePage() {
       }
       const quantity = capture?.quantity ?? fixedQuantity
       const result = await recordBag(store, inv, {
+        inboxId: reviewId ?? undefined,
         partId: fixedPart?.id,
         confirmedOrderIds: confirmed.map((o) => o.id),
         part,
@@ -462,7 +461,6 @@ export function CapturePage() {
       const title = known ? partTitle(known) : part.mpn || part.description || 'Part'
       toast(`Saved to ${where}`)
       if (reviewId) {
-        await store.removeInbox(reviewId, true)
         await showNext(await store.listInbox())
         return
       }
@@ -489,7 +487,7 @@ export function CapturePage() {
     <>
       <PageHeader
         title={
-          reviewId
+          reviewId && !activeLabel ? 'Label review' : reviewId
             ? `Confirm label ${Math.max(inbox.findIndex((row) => row.id === reviewId), 0) + 1} of ${inbox.length}`
             : fixedPart
               ? `Add a bag of ${partTitle(fixedPart)}`
@@ -622,12 +620,15 @@ export function CapturePage() {
               ) : null}
             </Card>
             {orderPicker}
+            {reviewGone && (
+              <Banner tone="warn">This label was already confirmed or discarded. Go back to the list.</Banner>
+            )}
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" icon="check" busy={saving} disabled={photoBusy} onClick={save}>
+              <Button variant="primary" icon="check" busy={saving} disabled={photoBusy || reviewGone} onClick={save}>
                 {reviewId && inbox.length > 1 ? 'Save and next' : 'Save'}
               </Button>
-              <Button variant="ghost" onClick={() => void discardReview()}>
-                {reviewId ? 'Discard this label' : 'Discard'}
+              <Button variant="ghost" disabled={saving} onClick={() => reviewGone ? closeReview() : void discardReview()}>
+                {reviewGone ? 'Back to labels' : reviewId ? 'Discard this label' : 'Discard'}
               </Button>
             </div>
           </>
@@ -644,7 +645,7 @@ export function CapturePage() {
               Photograph a box
             </Button>
             <p className="text-sm text-muted sm:col-span-3">
-              Take a photo of every label in the place above. Confirm each part afterwards.
+              Photograph each label here, then confirm on this device or another device synced to the same library.
             </p>
             <Button icon="camera" onClick={photograph} className="min-h-16">
               Photograph label
@@ -658,7 +659,7 @@ export function CapturePage() {
           </div>
         )}
 
-        {inbox.length > 0 && !capture ? (
+        {inbox.length > 0 && !capture && !fixedPart ? (
           <>
             <SectionTitle>Labels to confirm</SectionTitle>
             <Card>

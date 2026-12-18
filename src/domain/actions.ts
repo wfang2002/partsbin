@@ -142,6 +142,7 @@ export async function moveAllStock(
 }
 
 export interface NewBag {
+  inboxId?: string
   confirmedOrderIds?: string[]
   /** Existing part to add stock to; otherwise a part is found or created. */
   partId?: string
@@ -176,7 +177,8 @@ export async function recordBag(
       changes.push({ table: 'parts', id: partId, fields: updates })
     }
   } else {
-    partId = newId()
+    // Concurrent offline reviews of one label converge on the same new part and bag.
+    partId = bag.inboxId ?? newId()
     changes.push({
       table: 'parts',
       id: partId,
@@ -189,7 +191,7 @@ export async function recordBag(
     }
     changes.push({ table: 'orders', id, fields: { partId } })
   }
-  const stockId = newId()
+  const stockId = bag.inboxId ?? newId()
   changes.push({
     table: 'stock',
     id: stockId,
@@ -205,7 +207,8 @@ export async function recordBag(
       lastSeenAt: Date.now(),
     },
   })
-  await store.write(changes)
+  if (bag.inboxId) await store.confirmInbox(bag.inboxId, changes)
+  else await store.write(changes)
   return { partId, stockId, isNewPart: !existing }
 }
 
