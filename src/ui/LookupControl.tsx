@@ -185,7 +185,7 @@ export function LookupControl({
             ? run('lcsc', mpn.trim() || lcsc.pn || '', lcsc.code)
             : run('online', mpn)}
         >
-          Search online
+          Search Distributor
         </Button>
         {ai && (
           <Button small icon="sparkle" busy={busy === 'ai'}

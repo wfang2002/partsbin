@@ -22,10 +22,10 @@ function render(client: ReturnType<typeof useAiSearch>['client']) {
   }))
 }
 
-it('shows AI Search next to Search online when editing a configured part with a photo', () => {
+it('shows AI Search next to Search Distributor when editing a configured part with a photo', () => {
   const html = render({ openai: { completeJson: vi.fn() } })
   expect(html).toContain('aria-label="Edit part"')
-  expect(html).toMatch(/Search online<\/button><button[^>]*>.*AI Search<\/button>/)
+  expect(html).toMatch(/Search Distributor<\/button><button[^>]*>.*AI Search<\/button>/)
   expect(html).not.toContain('Set up AI Search')
 })
 
