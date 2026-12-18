@@ -51,6 +51,7 @@ import {
 
 /** Longest side of the label photo saved with a photographed bag. */
 const LABEL_THUMB_MAX = 640
+const INBOX_PHOTO_MAX = 1280
 
 const LABEL_SOURCE: Record<ParsedLabel['source'], string> = {
   digikey: 'Read from the Digi-Key barcode.',
@@ -248,7 +249,7 @@ export function CapturePage() {
   }
 
   const enqueue = async (image: LabelImage, placeId: string) => {
-    const photoJpeg = await toJpeg(image.blob, LABEL_THUMB_MAX)
+    const photoJpeg = await toJpeg(image.blob, INBOX_PHOTO_MAX)
     const photoHash = await store.putBlob(photoJpeg)
     const item = newInboxItem(newId(), placeId, photoHash)
     await store.saveInbox(item)
