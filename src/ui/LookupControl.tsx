@@ -1,7 +1,11 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { AiSection } from './pages/settings/KeysSection'
 import { ResearchSources } from './ResearchSources'
-import { researchParts, withThumbnail } from '../ai/part'
+import { useApp } from '../app/context'
+import type { BagPhoto } from '../domain/bagPhotos'
+import { BagPreview } from './BagPhotos'
+import { hybridSearch } from '../ai/hybrid'
+import { withThumbnail } from '../ai/part'
 import { useAiSearch } from '../app/useAiSearch'
 import { toBase64 } from '../util/crypto'
 import { downloadThumbnail, lookupLcscOnline, lookupOnline } from '../app/services'
@@ -14,6 +18,8 @@ import { Banner, Button, errorText } from './kit'
  */
 export function LookupControl({
   mpn,
+  description = '',
+  closeUps = [],
   onApply,
   autoMpn,
   lcsc,
@@ -22,6 +28,8 @@ export function LookupControl({
   allowAiSetup = false,
 }: {
   mpn: string
+  description?: string
+  closeUps?: BagPhoto[]
   /** Must not depend on values from the render it was created in. */
   onApply: (info: PartInfo) => void
   /** Look this part number up without being asked. */
@@ -35,6 +43,13 @@ export function LookupControl({
 }) {
   const { client, reload } = useAiSearch()
   const ai = client === 'unavailable' ? null : client
+  const { store } = useApp()
+  const [useNumber, setUseNumber] = useState(true)
+  const [useDescription, setUseDescription] = useState(false)
+  const [selected, setSelected] = useState<BagPhoto>()
+  const photo = ai?.gemini && selected && closeUps.includes(selected) ? selected : undefined
+  const selectedNumber = useNumber ? mpn.trim() : ''
+  const detail = useDescription ? description.trim() : ''
   const [settingUp, setSettingUp] = useState(false)
   const [busy, setBusy] = useState<'online' | 'ai'>()
   const [preview, setPreview] = useState<string>()
@@ -58,6 +73,17 @@ export function LookupControl({
   }
   useEffect(() => () => { latest.current = Symbol() }, [mpn])
 
+  const aiToken = useRef<symbol | undefined>(undefined)
+  const [inputs, setInputs] = useState({ detail, useNumber, photo })
+  if (inputs.detail !== detail || inputs.useNumber !== useNumber || inputs.photo !== photo) {
+    setInputs({ detail, useNumber, photo })
+    setCandidates([])
+    if (busy === 'ai') setBusy(undefined)
+  }
+  useEffect(() => () => {
+    if (aiToken.current === latest.current) latest.current = Symbol()
+  }, [detail, useNumber, photo])
+
   const run = async (
     mode: 'online' | 'lcsc' | 'ai',
     target: string,
@@ -65,7 +91,7 @@ export function LookupControl({
     chosen?: PartInfo,
   ) => {
     const number = target.trim()
-    if (!number && !code?.trim()) return
+    if (mode !== 'ai' && !number && !code?.trim()) return
     const token = Symbol()
     latest.current = token
     setBusy(mode === 'ai' ? 'ai' : 'online')
@@ -77,13 +103,19 @@ export function LookupControl({
     try {
       if (mode === 'ai') {
         if (!ai) return
-        const results = chosen ? [chosen] : await researchParts(ai, number)
+        aiToken.current = token
+        const imageJpeg = chosen ? undefined : typeof photo === 'string' ? await store.getBlob(photo) : photo
+        if (token !== latest.current) return
+        if (!chosen && photo && !imageJpeg) throw new Error('Close-up has not downloaded yet. Sync and try again.')
+        const results = chosen ? [chosen] : await hybridSearch(ai, {
+          number: selectedNumber || undefined, description: detail || undefined, imageJpeg,
+        }, id => lookupLcscOnline(undefined, id))
         if (token !== latest.current) return
         if (!chosen && (results.length !== 1 || !results[0].exact)) {
           setCandidates(results)
           return
         }
-        const info = await withThumbnail(results[0], keepPhoto, lookupOnline, downloadThumbnail)
+        const info = await withThumbnail(results[0], keepPhoto, null, downloadThumbnail)
         if (token !== latest.current) return
         setTracked(info.mpn)
         setResearch(info)
@@ -147,7 +179,7 @@ export function LookupControl({
         </Button>
         {ai && (
           <Button small icon="sparkle" busy={busy === 'ai'}
-            disabled={!!busy || !mpn.trim()} onClick={() => run('ai', mpn)}>
+            disabled={!!busy || !(selectedNumber || detail || photo)} onClick={() => run('ai', selectedNumber)}>
             AI Search
           </Button>
         )}
@@ -158,6 +190,39 @@ export function LookupControl({
           </Button>
         )}
       </div>
+      {ai && (
+        <fieldset className="space-y-1 text-sm">
+          <legend className="text-muted">Include in AI Search</legend>
+          <div className="flex flex-wrap gap-x-4">
+            <label className="flex min-h-9 items-center gap-2">
+              <input type="checkbox" checked={useNumber} onChange={e => setUseNumber(e.target.checked)} />
+              Part number
+            </label>
+            <label className="flex min-h-9 items-center gap-2">
+              <input type="checkbox" checked={useDescription} onChange={e => setUseDescription(e.target.checked)} />
+              Description
+            </label>
+            <label className="flex min-h-9 items-center gap-2">
+              <input type="checkbox" disabled={!ai.gemini || !closeUps.length} checked={!!photo}
+                onChange={e => setSelected(e.target.checked ? closeUps[0] : undefined)} />
+              Close-up photo
+            </label>
+          </div>
+          {photo && <div className="flex flex-wrap gap-2">
+            {closeUps.map((item, i) => (
+              <button type="button" key={i} aria-pressed={photo === item} onClick={() => setSelected(item)}
+                className={photo === item ? 'rounded-lg ring-2 ring-accent' : 'opacity-60'}>
+                <BagPreview photo={item} alt={'Close-up ' + (i + 1)} />
+              </button>
+            ))}
+          </div>}
+          <p className="text-xs text-muted">
+            {!ai.gemini ? 'Set up Gemini to use a close-up.' : !closeUps.length
+              ? 'Add a close-up to a bag to use it here.' : 'Only the selected close-up goes to Gemini.'}
+            {ai.openai && ' Web fallback may send selected text or a recognized number to OpenAI.'}
+          </p>
+        </fieldset>
+      )}
       {client === 'unavailable' && (
         <Banner tone="warn">
           AI Search could not read your saved settings.{' '}
@@ -172,10 +237,10 @@ export function LookupControl({
       )}
       {candidates.length > 0 && (
         <Banner tone="info">
-          <p>{candidates[0].searched ? 'Review possible matches' : 'No live web search on this endpoint. Check the model suggestion.'}</p>
+          <p>{candidates[0].searched || candidates[0].provider ? 'Review possible matches' : 'No live web search on this endpoint. Check the model suggestion.'}</p>
           {candidates.map((item, i) => (
             <div key={i} className="mt-2 space-y-1 border-t border-line pt-2">
-              <p className="font-medium">{item.mpn} · {item.confidence} confidence</p>
+              <p className="font-medium">{item.mpn} · {item.provider ?? 'OpenAI'} · {item.confidence} confidence</p>
               <p>{[item.manufacturer, item.description].filter(Boolean).join(' · ')}</p>
               <p>{Object.entries(item.specs).map(([k, v]) => `${k} ${v}`).join(' · ')}</p>
               <ResearchSources urls={item.sources} />
@@ -187,7 +252,7 @@ export function LookupControl({
       )}
       {research && (
         <div className="text-sm">
-          {research.searched ? 'Web search' : 'Model only'} · {research.confidence} confidence
+          {research.provider ?? (research.searched ? 'Web search' : 'Model only')} · {research.confidence} confidence
           <ResearchSources urls={research.sources} />
         </div>
       )}

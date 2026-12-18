@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { readLabelWithAi } from '../../ai/label'
 import { useApp, useSetting } from '../../app/context'
-import { KEYS, savePartImage, loadAi, partFieldsFromInfo } from '../../app/services'
+import { BagPhotoEditor } from '../BagPhotos'
+import { saveBagPhotos, type BagPhotos } from '../../domain/bagPhotos'
+import { KEYS, savePartImage, loadGemini, loadAi, partFieldsFromInfo } from '../../app/services'
 import { recordBag, type PartFields } from '../../domain/actions'
 import { applyReading, newInboxItem, type InboxItem } from '../../domain/inbox'
 import {
@@ -61,6 +63,8 @@ const LABEL_SOURCE: Record<ParsedLabel['source'], string> = {
 
 /** What is known about the bag being recorded. */
 interface Capture {
+  id: string
+  photos?: BagPhotos
   draft: PartDraft
   distributorPn?: string
   confirmed?: string[]
@@ -84,6 +88,7 @@ interface Capture {
 }
 
 function lcscLookupOf(label: ParsedLabel): { code?: string; pn?: string } | undefined {
+  if (label.source === 'ai' && label.mpn) return { pn: label.mpn }
   if (label.source !== 'lcsc') return undefined
   const code = label.distributorPn
   const pn = label.mpn && label.mpn.toUpperCase() !== code?.toUpperCase() ? label.mpn : undefined
@@ -100,7 +105,7 @@ const labelToFields = (label: ParsedLabel): PartFields => ({
 })
 
 function newCapture(): Capture {
-  return { draft: EMPTY_DRAFT, quantity: {}, candidates: [], warnings: [], ocrText: '', usedAi: false }
+  return { id: newId(), draft: EMPTY_DRAFT, quantity: {}, candidates: [], warnings: [], ocrText: '', usedAi: false }
 }
 
 export function CapturePage() {
@@ -118,6 +123,8 @@ export function CapturePage() {
   const [aiAuto] = useSetting(KEYS.aiAuto, false)
   const [capture, setCapture] = useState<Capture | null>(null)
   /** Quantity when adding a bag of a part that is already known. */
+  const [fixedPhotos, setFixedPhotos] = useState<BagPhotos>({})
+  const [photoBusy, setPhotoBusy] = useState(false)
   const [fixedQuantity, setFixedQuantity] = useState<Quantity>({})
   const [reading, setReading] = useState(false)
   const [shooting, setShooting] = useState(false)
@@ -157,7 +164,7 @@ export function CapturePage() {
     status: LABEL_SOURCE[label.source],
     lcscLookup: lcscLookupOf(label),
     autoMpn:
-      label.source === 'lcsc'
+      label.source === 'lcsc' || label.source === 'ai'
         ? undefined
         : label.mpn && label.confidence === 'high'
           ? label.mpn
@@ -181,6 +188,7 @@ export function CapturePage() {
       },
       {
         ...newCapture(),
+        id: item.id,
         warnings: item.warnings,
         ocrText: item.ocrText,
         photoJpeg,
@@ -195,13 +203,13 @@ export function CapturePage() {
     if (!target.photoJpeg) return
     setAiBusy(true)
     try {
-      const ai = await loadAi(store)
+      const ai = await loadGemini() ?? await loadAi(store)
       if (!ai) {
-        toast('Add your OpenAI key and choose a model in Settings first.', 'error')
+        toast('Configure Gemini or OpenAI in Settings first.', 'error')
         return
       }
       const label = await readLabelWithAi(ai, target.aiJpeg ?? target.photoJpeg, target.ocrText)
-      setCapture((current) => (current ? applyLabel(label, current) : current))
+      setCapture(current => current?.id === target.id ? applyLabel(label, current) : current)
     } catch (e) {
       toast(errorText(e), 'error')
     } finally {
@@ -214,7 +222,7 @@ export function CapturePage() {
     if (reviewEdited.current || reviewIdRef.current !== id) return
     setCapture((current) =>
       current?.photoJpeg && current.photoUrl
-        ? captureFromItem(next, current.photoJpeg, current.photoUrl)
+        ? { ...captureFromItem(next, current.photoJpeg, current.photoUrl), photos: current.photos }
         : current,
     )
   }
@@ -445,6 +453,7 @@ export function CapturePage() {
         qty: quantity.qty,
         qtyApprox: quantity.qtyApprox,
         labelPhotoBlob,
+        ...await saveBagPhotos(store, capture?.photos ?? fixedPhotos),
       })
       await setLastLocation(locationId)
       const where = pathLabel(inv, locationId)
@@ -518,8 +527,9 @@ export function CapturePage() {
         {fixedPart ? (
           <Card className="space-y-4 p-3">
             {orderPicker}
+            <BagPhotoEditor value={fixedPhotos} onChange={setFixedPhotos} busy={photoBusy} onBusy={setPhotoBusy} />
             <QuantityInput value={fixedQuantity} onChange={setFixedQuantity} />
-            <Button variant="primary" icon="check" busy={saving} onClick={save}>
+            <Button variant="primary" icon="check" busy={saving} disabled={photoBusy} onClick={save}>
               Save
             </Button>
           </Card>
@@ -546,6 +556,11 @@ export function CapturePage() {
               ) : null}
               {existing ? <DuplicateNotice part={existing} locationId={locationId} /> : null}
 
+              <BagPhotoEditor key={capture.id} value={capture.photos ?? {}}
+                busy={photoBusy} onBusy={setPhotoBusy} onChange={photos => {
+                  if (reviewIdRef.current !== reviewId) return
+                  setCapture(current => current?.id === capture.id ? { ...current, photos } : current)
+                }} />
               <PartForm
                 draft={capture.draft}
                 onChange={setDraft}
@@ -565,8 +580,10 @@ export function CapturePage() {
                       </div>
                     ) : null}
                     <LookupControl
-                      key={reviewId ?? 'single'}
+                      key={capture.id}
                       mpn={capture.draft.mpn}
+                      description={capture.draft.description}
+                      closeUps={capture.photos?.closeUpPhotoBlobs}
                       keepPhoto={Boolean(existing?.imageBlob)}
                       lcsc={capture.lcscLookup}
                       autoLcsc={!existing && Boolean(capture.lcscLookup)}
@@ -578,6 +595,7 @@ export function CapturePage() {
                             ? {
                                 ...current,
                                 found: info,
+                                confirmed: info.mpn === current.draft.mpn ? current.confirmed : [],
                                 draft: mergeIntoDraft({ ...current.draft, mpn: info.mpn }, partFieldsFromInfo(info), info.source !== 'ai'),
                               }
                             : current,
@@ -605,7 +623,7 @@ export function CapturePage() {
             </Card>
             {orderPicker}
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" icon="check" busy={saving} onClick={save}>
+              <Button variant="primary" icon="check" busy={saving} disabled={photoBusy} onClick={save}>
                 {reviewId && inbox.length > 1 ? 'Save and next' : 'Save'}
               </Button>
               <Button variant="ghost" onClick={() => void discardReview()}>

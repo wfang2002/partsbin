@@ -145,7 +145,10 @@ export function PartPage() {
           {stock.map((s) => {
             const where = pathLabel(inv, s.locationId)
             return (
-            <li key={s.id} className="flex items-stretch gap-2">
+            <li key={s.id} className="flex flex-wrap items-stretch gap-2">
+              {[...(s.bagPhotoBlobs ?? []), ...(s.closeUpPhotoBlobs ?? [])].map((hash, index) =>
+                <Photo key={index} hash={hash} alt={'Bag photo ' + (index + 1) + ' in ' + where}
+                  zoomable className="size-16 rounded-lg" />)}
               {s.labelPhotoBlob ? (
                 <Photo
                   hash={s.labelPhotoBlob}
@@ -231,7 +234,7 @@ export function PartPage() {
 }
 
 export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => void }) {
-  const { store } = useApp()
+  const { store, inv } = useApp()
   const toast = useToast()
   const [draft, setDraft] = useState<PartDraft>(() => draftFromPart(part))
   const [found, setFound] = useState<PartInfo>()
@@ -269,6 +272,8 @@ export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => vo
           <LookupControl
             allowAiSetup
             mpn={draft.mpn}
+            description={draft.description}
+            closeUps={(inv.stockByPart.get(part.id) ?? []).flatMap(bag => bag.closeUpPhotoBlobs ?? [])}
             keepPhoto={Boolean(part.imageBlob)}
             onApply={(info) => {
               setFound(info)

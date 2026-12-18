@@ -17,6 +17,7 @@ export interface PartInfo {
   thumbnail?: Uint8Array
   sources?: string[]
   confidence?: 'high' | 'medium' | 'low'
+  provider?: string
   searched?: boolean
 }
 

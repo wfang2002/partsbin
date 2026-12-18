@@ -179,7 +179,9 @@ export class Store {
         if (row.deleted) return
         for (const field of fields) {
           const hash = (row as Record<string, unknown>)[field]
-          if (typeof hash === 'string' && hash) refs.add(hash)
+          for (const ref of Array.isArray(hash) ? hash : [hash]) {
+            if (typeof ref === 'string' && ref) refs.add(ref)
+          }
         }
       })
     }

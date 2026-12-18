@@ -102,6 +102,8 @@ export interface StockFields {
   qty?: number
   qtyApprox?: QtyApprox
   labelPhotoBlob?: string
+  bagPhotoBlobs?: string[]
+  closeUpPhotoBlobs?: string[]
 }
 
 export async function addStock(store: Store, fields: StockFields): Promise<string> {
@@ -147,6 +149,8 @@ export interface NewBag {
   qty?: number
   qtyApprox?: QtyApprox
   labelPhotoBlob?: string
+  bagPhotoBlobs?: string[]
+  closeUpPhotoBlobs?: string[]
 }
 
 /**
@@ -193,6 +197,8 @@ export async function recordBag(
       qty: bag.qty,
       qtyApprox: bag.qtyApprox,
       labelPhotoBlob: bag.labelPhotoBlob,
+      bagPhotoBlobs: bag.bagPhotoBlobs,
+      closeUpPhotoBlobs: bag.closeUpPhotoBlobs,
       lastSeenAt: Date.now(),
     },
   })

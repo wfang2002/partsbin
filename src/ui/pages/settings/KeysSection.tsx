@@ -176,7 +176,7 @@ export function LookupSection() {
   )
 }
 
-const AI_KEYS = [KEYS.openaiApiKey] as const
+const AI_KEYS = [KEYS.openaiApiKey, KEYS.geminiApiKey] as const
 
 export function AiSection({ onConfigured }: { onConfigured?: () => void }) {
   const { store } = useApp()
@@ -228,16 +228,20 @@ export function AiSection({ onConfigured }: { onConfigured?: () => void }) {
 
   return (
     <>
-      <SectionTitle>AI (OpenAI)</SectionTitle>
+      <SectionTitle>AI providers</SectionTitle>
       <Card className="space-y-3 p-4">
         <p className="text-sm text-muted">
-          Optional. With your own OpenAI API key, PartsBin can read labels that barcodes and
-          on-device text recognition cannot, and answer questions such as "do I have a regulator
-          for 5 V to 3.3 V?". A label photo is sent to OpenAI only when you use "Read with AI" (or
-          for unclear labels, if you turn on the automatic option below); your parts list is sent
-          only when you use "Ask AI". AI Search sends the query to your provider for live web
-          search, which may cost extra. It can also check distributor catalogs for a photo.
-          Choose a model supporting Responses web search. {SECRET_HINT}
+          Gemini 3.5 Flash-Lite reads labels and identifies parts from selected text and close-ups.
+          Use a free-tier Google AI Studio project to avoid Gemini charges. Google may use free-tier
+          inputs to improve its products. LCSC receives part numbers for specifications and photos.
+          {SECRET_HINT}
+        </p>
+        <SecretInput label="Gemini API key" value={values[KEYS.geminiApiKey]}
+          onChange={(v) => set(KEYS.geminiApiKey, v)} />
+        <p className="text-sm text-muted">
+          Optional OpenAI web fallback uses selected text or an identified part number and may cost
+          extra. Choose a model with Responses web search. OpenAI also handles Ask AI and reads
+          label photos only if Gemini is unconfigured. Close-ups go only to Gemini.
         </p>
         <SecretInput
           label="OpenAI API key"
@@ -300,7 +304,7 @@ export function AiSection({ onConfigured }: { onConfigured?: () => void }) {
           <span>Read a label with AI automatically when the part number is unclear</span>
         </label>
         <Button variant="primary" onClick={saveAll}
-          disabled={!loaded || Boolean(onConfigured && (!apiKey.trim() || !modelValue.trim()))}>
+          disabled={!loaded || Boolean(onConfigured && !values[KEYS.geminiApiKey]?.trim() && (!apiKey.trim() || !modelValue.trim()))}>
           Save AI settings
         </Button>
       </Card>

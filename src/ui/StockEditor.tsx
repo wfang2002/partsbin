@@ -4,6 +4,8 @@ import { deleteStock, updateStock } from '../domain/actions'
 import { partTitle } from '../domain/inventory'
 import type { QtyApprox, Stock } from '../domain/types'
 import { LocationSelect } from './LocationSelect'
+import { BagPhotoEditor } from './BagPhotos'
+import { saveBagPhotos, type BagPhotos } from '../domain/bagPhotos'
 import { Photo } from './Photo'
 import { Button, Chip, Field, Input, Sheet, errorText, useToast } from './kit'
 
@@ -69,12 +71,20 @@ export function StockEditor({ stock, onClose }: { stock: Stock; onClose: () => v
     qtyApprox: typeof stock.qty === 'number' ? undefined : stock.qtyApprox,
   })
   const [locationId, setLocationId] = useState<string | null>(stock.locationId)
+  const [photos, setPhotos] = useState<BagPhotos>({
+    bagPhotoBlobs: stock.bagPhotoBlobs, closeUpPhotoBlobs: stock.closeUpPhotoBlobs,
+  })
+  const [photoBusy, setPhotoBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const save = async () => {
     if (!locationId) return
     try {
       await updateStock(store, stock.id, {
+        ...await saveBagPhotos(store, {
+          bagPhotoBlobs: photos.bagPhotoBlobs === stock.bagPhotoBlobs ? undefined : photos.bagPhotoBlobs,
+          closeUpPhotoBlobs: photos.closeUpPhotoBlobs === stock.closeUpPhotoBlobs ? undefined : photos.closeUpPhotoBlobs,
+        }),
         qty: quantity.qty,
         qtyApprox: quantity.qtyApprox,
         locationId,
@@ -102,6 +112,7 @@ export function StockEditor({ stock, onClose }: { stock: Stock; onClose: () => v
         <Field label="Place">
           <LocationSelect value={locationId} onChange={setLocationId} scan />
         </Field>
+        <BagPhotoEditor value={photos} onChange={setPhotos} busy={photoBusy} onBusy={setPhotoBusy} />
         {stock.labelPhotoBlob ? (
           <Photo
             hash={stock.labelPhotoBlob}
@@ -114,7 +125,7 @@ export function StockEditor({ stock, onClose }: { stock: Stock; onClose: () => v
           Last checked {new Date(stock.lastSeenAt).toLocaleDateString()}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" onClick={save} disabled={!locationId}>
+          <Button variant="primary" onClick={save} disabled={!locationId || photoBusy}>
             Save
           </Button>
           {confirmDelete ? (

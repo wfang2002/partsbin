@@ -159,9 +159,12 @@ export function partSubtitle(part: Part): string {
 /** Part picture, or a bag photo when the part has none. */
 export function partPhotoHash(
   part: Pick<Part, 'imageBlob'> | undefined,
-  bags: Pick<Stock, 'labelPhotoBlob'>[],
+  bags: Pick<Stock, 'labelPhotoBlob' | 'closeUpPhotoBlobs' | 'bagPhotoBlobs'>[],
 ): string | undefined {
-  return part?.imageBlob ?? bags.find((bag) => bag.labelPhotoBlob)?.labelPhotoBlob
+  return part?.imageBlob
+    ?? bags.find(bag => bag.closeUpPhotoBlobs?.length)?.closeUpPhotoBlobs?.[0]
+    ?? bags.find(bag => bag.bagPhotoBlobs?.length)?.bagPhotoBlobs?.[0]
+    ?? bags.find((bag) => bag.labelPhotoBlob)?.labelPhotoBlob
 }
 
 export function formatQty(stock: Stock): string {

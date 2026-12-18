@@ -1,3 +1,4 @@
+import { GeminiClient } from '../ai/gemini'
 import { OpenAiClient, type AiClient } from '../ai/client'
 import type { Store } from '../db/store'
 import type { PartFields } from '../domain/actions'
@@ -17,6 +18,7 @@ export const KEYS = {
   digikeyClientId: 'digikey.clientId',
   digikeyClientSecret: 'digikey.clientSecret',
   mouserApiKey: 'mouser.apiKey',
+  geminiApiKey: 'gemini.apiKey',
   openaiApiKey: 'openai.apiKey',
   aiModel: 'ai.model',
   aiBaseUrl: 'ai.baseUrl',
@@ -61,6 +63,11 @@ export async function loadAi(store: Store): Promise<AiClient | null> {
   ])
   if (!apiKey?.trim() || !model?.trim()) return null
   return new OpenAiClient(platformFetch, { apiKey, model, baseUrl })
+}
+
+export async function loadGemini(): Promise<AiClient | null> {
+  const key = (await secrets.get(KEYS.geminiApiKey))?.trim()
+  return key ? new GeminiClient(platformFetch, key) : null
 }
 
 /** Download a product image and keep a small copy. Failure is not an error. */

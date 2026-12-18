@@ -19,9 +19,17 @@ function render(client: ReturnType<typeof useAiSearch>['client']) {
 }
 
 it('shows AI Search next to Search online when editing a configured part with a photo', () => {
-  const html = render({ completeJson: vi.fn() })
+  const html = render({ openai: { completeJson: vi.fn() } })
   expect(html).toContain('aria-label="Edit part"')
   expect(html).toMatch(/Search online<\/button><button[^>]*>.*AI Search<\/button>/)
+  expect(html).not.toContain('Set up AI Search')
+})
+
+it('offers all three search inputs when only Gemini is configured', () => {
+  const html = render({ gemini: { completeJson: vi.fn() } })
+  expect(html).toContain('Include in AI Search')
+  expect(html).toContain('Close-up photo')
+  expect(html).toContain('Add a close-up to a bag')
   expect(html).not.toContain('Set up AI Search')
 })
 

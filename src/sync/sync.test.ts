@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { recordBag, updateStock } from '../domain/actions'
+import { saveBagPhotos } from '../domain/bagPhotos'
+import { buildInventory } from '../domain/inventory'
 import { Store } from '../db/store'
 import { TABLE_NAMES } from '../domain/types'
 import { utf8 } from '../util/crypto'
@@ -415,4 +418,33 @@ describe('migrate', () => {
       /does not contain/,
     )
   })
+})
+
+it('saves, syncs, backs up and removes individual bag photos independently of the original label', async () => {
+  const phone = await device()
+  const desktop = await device()
+  const cloud = new MemoryProvider()
+  const labelPhotoBlob = await phone.putBlob(new Uint8Array([1]))
+  const bag = new Uint8Array([2])
+  const close = new Uint8Array([3])
+  const more = new Uint8Array([4])
+  const photos = await saveBagPhotos(phone, { bagPhotoBlobs: [bag], closeUpPhotoBlobs: [close, more] })
+  const { stockId } = await recordBag(phone, buildInventory([], [], [], []), {
+    part: { mpn: 'NE555P' }, locationId: 'box', labelPhotoBlob, ...photos,
+  })
+  expect((await syncOnce(phone, cloud)).blobsUploaded).toBe(4)
+  expect((await syncOnce(desktop, cloud)).blobsDownloaded).toBe(4)
+  expect(await desktop.db.stock.get(stockId)).toMatchObject({ labelPhotoBlob, ...photos })
+  const restored = await device()
+  expect((await importZip(restored, (await exportZip(desktop)).zip)).blobsDownloaded).toBe(4)
+  const [first, second] = photos.closeUpPhotoBlobs!
+  expect(await restored.getBlob(second)).toEqual(more)
+  await updateStock(desktop, stockId, { closeUpPhotoBlobs: [second] })
+  await syncOnce(desktop, cloud)
+  await syncOnce(phone, cloud)
+  const refs = await phone.referencedBlobs()
+  expect(refs.has(first)).toBe(false)
+  expect(refs.has(second)).toBe(true)
+  expect(refs.has(labelPhotoBlob)).toBe(true)
+  expect(refs.size).toBe(3)
 })

@@ -48,6 +48,8 @@ export interface Stock {
   qty?: number
   qtyApprox?: QtyApprox
   labelPhotoBlob?: BlobRef
+  bagPhotoBlobs?: BlobRef[]
+  closeUpPhotoBlobs?: BlobRef[]
   /** Milliseconds since the epoch. */
   lastSeenAt: number
 }
@@ -120,7 +122,7 @@ export const TABLE_NAMES: TableName[] = [
 export const BLOB_FIELDS: Record<TableName, string[]> = {
   locations: ['photoBlob'],
   parts: ['imageBlob'],
-  stock: ['labelPhotoBlob'],
+  stock: ['labelPhotoBlob', 'bagPhotoBlobs', 'closeUpPhotoBlobs'],
   projects: [],
   orders: [],
   orderFiles: [],

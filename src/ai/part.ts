@@ -128,13 +128,13 @@ async function findPageImage(page: string, mpn: string): Promise<string | undefi
 export async function withThumbnail(
   result: PartInfo,
   keepPhoto: boolean,
-  lookup: (number: string) => Promise<{ info: PartInfo | null }>,
+  lookup: ((number: string) => Promise<{ info: PartInfo | null }>) | null,
   photo: (url: string) => Promise<Uint8Array | undefined>,
   discover = findPageImage,
 ): Promise<PartInfo> {
   if (keepPhoto) return result
   // Prefer a photo from an exact catalog match, then try the model's product link.
-  const catalog = await lookup(result.mpn).then((r) => r.info).catch(() => null)
+  const catalog = await lookup?.(result.mpn).then((r) => r.info).catch(() => null)
   const urls = new Set([catalog?.exact ? catalog.imageUrl : undefined, result.imageUrl])
   for (const url of urls) {
     if (!url) continue
