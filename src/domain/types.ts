@@ -31,6 +31,7 @@ export interface Part {
   description?: string
   specs: Record<string, string>
   datasheetUrl?: string
+  sources?: string[]
   imageBlob?: BlobRef
   tags: string[]
   ocrText?: string

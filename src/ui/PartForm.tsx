@@ -210,8 +210,8 @@ export function PartForm({
           onChange={(e) => set({ mpn: e.target.value })}
           placeholder="e.g. LM358DR"
         />
-        {mpnExtra}
       </Field>
+      {mpnExtra}
       <Field label="Description">
         <TextArea
           rows={2}

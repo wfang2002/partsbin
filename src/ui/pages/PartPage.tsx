@@ -1,8 +1,9 @@
+import { ResearchSources } from '../ResearchSources'
 import { OrderDetails } from '../OrderDetails'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useApp } from '../../app/context'
-import { fetchPartImage, partFieldsFromInfo } from '../../app/services'
+import { savePartImage, partFieldsFromInfo } from '../../app/services'
 import { deletePart, updatePart } from '../../domain/actions'
 import { formatQty, partTitle, pathLabel, totalQty } from '../../domain/inventory'
 import type { Part, Stock } from '../../domain/types'
@@ -110,6 +111,7 @@ export function PartPage() {
               ))}
             </div>
           ) : null}
+          <ResearchSources urls={part.sources} />
           {part.datasheetUrl ? (
             <Button
               className="mt-3"
@@ -228,7 +230,7 @@ export function PartPage() {
   )
 }
 
-function EditPartSheet({ part, onClose }: { part: Part; onClose: () => void }) {
+export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => void }) {
   const { store } = useApp()
   const toast = useToast()
   const [draft, setDraft] = useState<PartDraft>(() => draftFromPart(part))
@@ -243,10 +245,11 @@ function EditPartSheet({ part, onClose }: { part: Part; onClose: () => void }) {
         toast('Enter a part number or a description.', 'error')
         return
       }
-      if (found) {
+      if (found && (found.source !== 'ai' || found.mpn === fields.mpn)) {
         fields.source = found.source
+        if (found.sources?.length) fields.sources = found.sources
         // Keep a picture only if the part has none yet.
-        if (!part.imageBlob) fields.imageBlob = await fetchPartImage(store, found.imageUrl)
+        if (!part.imageBlob) fields.imageBlob = await savePartImage(store, found)
       }
       await updatePart(store, part.id, fields)
       onClose()
@@ -264,12 +267,12 @@ function EditPartSheet({ part, onClose }: { part: Part; onClose: () => void }) {
         onChange={setDraft}
         mpnExtra={
           <LookupControl
+            allowAiSetup
             mpn={draft.mpn}
+            keepPhoto={Boolean(part.imageBlob)}
             onApply={(info) => {
               setFound(info)
-              // The user asked for the distributor's data, so it replaces
-              // what is in the form; nothing is saved until "Save".
-              setDraft((current) => mergeIntoDraft(current, partFieldsFromInfo(info), true))
+              setDraft((current) => mergeIntoDraft({ ...current, mpn: info.mpn }, partFieldsFromInfo(info), info.source !== 'ai'))
             }}
           />
         }

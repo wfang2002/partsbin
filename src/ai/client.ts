@@ -12,7 +12,14 @@ export interface AiRequest {
  * (optionally about a photo) with a JSON object. Other model providers can
  * be added by implementing this interface.
  */
+export interface SearchAnswer {
+  answer: unknown
+  sources: string[]
+  searched: boolean
+}
+
 export interface AiClient {
+  searchJson?(prompt: string): Promise<SearchAnswer>
   completeJson(request: AiRequest): Promise<unknown>
 }
 
@@ -52,6 +59,64 @@ export class OpenAiClient implements AiClient {
   constructor(fetch: Fetch, settings: OpenAiSettings) {
     this.fetch = fetch
     this.settings = settings
+  }
+
+  /** Web tools are only requested for an explicit part search. */
+  async searchJson(prompt: string): Promise<SearchAnswer> {
+    const base = (this.settings.baseUrl || OPENAI_BASE_URL).replace(/\/+$/, '')
+    const response = await this.fetch(`${base}/responses`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.settings.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.settings.model,
+        store: false,
+        input: prompt,
+        tools: [{ type: 'web_search' }],
+        tool_choice: 'required',
+        include: ['web_search_call.action.sources'],
+      }),
+    })
+    if (!response.ok) {
+      // Keep chat-only servers usable, without ever forwarding their key to OpenAI.
+      if (base !== OPENAI_BASE_URL && [404, 405, 501].includes(response.status)) {
+        const answer = await this.completeJson({ prompt: prompt + '\nWeb tools unavailable. Use only known facts and leave sources empty.' })
+        return { answer, sources: [], searched: false }
+      }
+      const error = await openAiError(response)
+      if (response.status === 400) {
+        throw new Error(`Choose a model supporting Responses web search in Settings. ${error.message}`)
+      }
+      throw error
+    }
+    const body = await response.json() as {
+      status?: string
+      output?: {
+        type: string
+        status?: string
+        action?: { sources?: { url?: string }[] }
+        content?: { type: string; text?: string; annotations?: { type: string; url?: string }[] }[]
+      }[]
+    }
+    const output = body.output ?? []
+    if (!output.some((item) => item.type === 'web_search_call' && item.status === 'completed')) {
+      throw new Error('Web search did not complete. Check the configured model and try again.')
+    }
+    const content = output.filter((item) => item.type === 'message').flatMap((item) => item.content ?? [])
+    const sources = new Set<string>()
+    for (const block of content) {
+      for (const a of block.annotations ?? []) {
+        if (a.type === 'url_citation' && a.url) sources.add(a.url)
+      }
+    }
+    for (const item of output) {
+      for (const source of item.action?.sources ?? []) if (source.url) sources.add(source.url)
+    }
+    const text = content.filter((c) => c.type === 'output_text').map((c) => c.text).join('')
+    if (!text || body.status === 'incomplete') throw new Error('Incomplete web search answer. Please retry.')
+    return { answer: parseJsonAnswer(text), sources: [...sources], searched: true }
   }
 
   async completeJson({ prompt, imageJpeg }: AiRequest): Promise<unknown> {

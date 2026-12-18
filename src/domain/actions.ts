@@ -209,6 +209,7 @@ export function fillMissing(existing: Part, incoming: PartFields): PartFields {
     'category',
     'description',
     'datasheetUrl',
+    'sources',
     'imageBlob',
     'ocrText',
     'source',

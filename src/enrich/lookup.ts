@@ -3,7 +3,7 @@ import type { Fetch } from '../sync/oauth'
 
 /** What a distributor knows about a part. */
 export interface PartInfo {
-  source: 'digikey' | 'mouser' | 'lcsc'
+  source: 'digikey' | 'mouser' | 'lcsc' | 'ai'
   mpn: string
   /** False when the distributor only had a similar part number. */
   exact: boolean
@@ -13,6 +13,11 @@ export interface PartInfo {
   specs: Record<string, string>
   datasheetUrl?: string
   imageUrl?: string
+  /** Preview bytes, stored only when the user saves the form. */
+  thumbnail?: Uint8Array
+  sources?: string[]
+  confidence?: 'high' | 'medium' | 'low'
+  searched?: boolean
 }
 
 export interface LookupKeys {
@@ -24,6 +29,7 @@ export const LOOKUP_SOURCE_NAME: Record<PartInfo['source'], string> = {
   digikey: 'Digi-Key',
   mouser: 'Mouser',
   lcsc: 'LCSC',
+  ai: 'AI Search',
 }
 
 function absoluteUrl(url: unknown): string | undefined {

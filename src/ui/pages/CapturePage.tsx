@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { readLabelWithAi } from '../../ai/label'
 import { useApp, useSetting } from '../../app/context'
-import { KEYS, fetchPartImage, loadAi, partFieldsFromInfo } from '../../app/services'
+import { KEYS, savePartImage, loadAi, partFieldsFromInfo } from '../../app/services'
 import { recordBag, type PartFields } from '../../domain/actions'
 import { applyReading, newInboxItem, type InboxItem } from '../../domain/inbox'
 import {
@@ -425,12 +425,15 @@ export function CapturePage() {
           return
         }
         part.ocrText = capture.ocrText.trim().slice(0, 4000) || undefined
-        part.source = capture.found?.source ?? (capture.usedAi ? 'ai' : 'manual')
+        const found = capture.found?.source === 'ai' && capture.found.mpn !== part.mpn
+          ? undefined : capture.found
+        if (found?.sources?.length) part.sources = found.sources
+        part.source = found?.source ?? (capture.usedAi ? 'ai' : 'manual')
         if (reviewId) labelPhotoBlob = (await store.getInbox(reviewId))?.photoHash
         else if (capture.photoJpeg) labelPhotoBlob = await store.putBlob(capture.photoJpeg)
         const known = fixedPart ?? findPartByMpn(inv, part.mpn)
         if (!known?.imageBlob) {
-          part.imageBlob = await fetchPartImage(store, capture.found?.imageUrl)
+          part.imageBlob = await savePartImage(store, found)
         }
       }
       const quantity = capture?.quantity ?? fixedQuantity
@@ -562,7 +565,9 @@ export function CapturePage() {
                       </div>
                     ) : null}
                     <LookupControl
+                      key={reviewId ?? 'single'}
                       mpn={capture.draft.mpn}
+                      keepPhoto={Boolean(existing?.imageBlob)}
                       lcsc={capture.lcscLookup}
                       autoLcsc={!existing && Boolean(capture.lcscLookup)}
                       autoMpn={existing ? undefined : capture.autoMpn}
@@ -573,7 +578,7 @@ export function CapturePage() {
                             ? {
                                 ...current,
                                 found: info,
-                                draft: mergeIntoDraft(current.draft, partFieldsFromInfo(info), true),
+                                draft: mergeIntoDraft({ ...current.draft, mpn: info.mpn }, partFieldsFromInfo(info), info.source !== 'ai'),
                               }
                             : current,
                         )

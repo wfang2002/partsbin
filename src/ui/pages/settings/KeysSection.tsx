@@ -178,10 +178,10 @@ export function LookupSection() {
 
 const AI_KEYS = [KEYS.openaiApiKey] as const
 
-export function AiSection() {
+export function AiSection({ onConfigured }: { onConfigured?: () => void }) {
   const { store } = useApp()
   const toast = useToast()
-  const { values, set, save } = useSecrets(AI_KEYS)
+  const { values, set, save, loaded } = useSecrets(AI_KEYS)
   const [savedModel] = useSetting(KEYS.aiModel, '')
   const [savedBaseUrl] = useSetting(KEYS.aiBaseUrl, '')
   const [auto, setAuto] = useSetting(KEYS.aiAuto, false)
@@ -199,6 +199,7 @@ export function AiSection() {
       await store.setMeta(KEYS.aiModel, modelValue.trim())
       await store.setMeta(KEYS.aiBaseUrl, baseUrlValue.trim())
       toast('AI settings saved')
+      onConfigured?.()
     } catch (e) {
       toast(errorText(e), 'error')
     }
@@ -234,7 +235,9 @@ export function AiSection() {
           on-device text recognition cannot, and answer questions such as "do I have a regulator
           for 5 V to 3.3 V?". A label photo is sent to OpenAI only when you use "Read with AI" (or
           for unclear labels, if you turn on the automatic option below); your parts list is sent
-          only when you use "Ask AI". {SECRET_HINT}
+          only when you use "Ask AI". AI Search sends the query to your provider for live web
+          search, which may cost extra. It can also check distributor catalogs for a photo.
+          Choose a model supporting Responses web search. {SECRET_HINT}
         </p>
         <SecretInput
           label="OpenAI API key"
@@ -296,7 +299,8 @@ export function AiSection() {
           />
           <span>Read a label with AI automatically when the part number is unclear</span>
         </label>
-        <Button variant="primary" onClick={saveAll}>
+        <Button variant="primary" onClick={saveAll}
+          disabled={!loaded || Boolean(onConfigured && (!apiKey.trim() || !modelValue.trim()))}>
           Save AI settings
         </Button>
       </Card>

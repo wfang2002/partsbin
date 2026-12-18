@@ -59,26 +59,30 @@ export async function loadAi(store: Store): Promise<AiClient | null> {
     store.getMeta<string>(KEYS.aiModel),
     store.getMeta<string>(KEYS.aiBaseUrl),
   ])
-  if (!apiKey || !model) return null
+  if (!apiKey?.trim() || !model?.trim()) return null
   return new OpenAiClient(platformFetch, { apiKey, model, baseUrl })
 }
 
 /** Download a product image and keep a small copy. Failure is not an error. */
-export async function fetchPartImage(
-  store: Store,
-  url: string | undefined,
-): Promise<string | undefined> {
-  if (!url) return undefined
+export async function downloadThumbnail(url: string): Promise<Uint8Array | undefined> {
   try {
     const response = await platformFetch(url)
-    if (!response.ok) return undefined
-    return await store.putBlob(await toJpeg(await response.blob(), 480, 0.8))
+    if (!response.ok || Number(response.headers.get('content-length')) > 8_000_000) return
+    const blob = await response.blob()
+    if (blob.size > 8_000_000) return
+    return await toJpeg(blob, 480, 0.8)
   } catch {
     return undefined
   }
 }
 
-/** Distributor data as part fields. */
+export async function savePartImage(store: Store, info: PartInfo | undefined) {
+  if (!info) return
+  const bytes = info.thumbnail ?? (info.imageUrl ? await downloadThumbnail(info.imageUrl) : undefined)
+  return bytes ? store.putBlob(bytes) : undefined
+}
+
+/** Lookup data as part fields. */
 export function partFieldsFromInfo(info: PartInfo): PartFields {
   return {
     mpn: info.mpn || undefined,
