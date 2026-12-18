@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { recordBag, updatePart, updateStock } from '../domain/actions'
-import { saveBagPhotos } from '../domain/bagPhotos'
+import { appendBagPhotos, bagGallery, saveBagPhotos } from '../domain/bagPhotos'
 import { buildInventory, partPhotoHash } from '../domain/inventory'
 import { Store } from '../db/store'
 import { TABLE_NAMES } from '../domain/types'
@@ -473,4 +473,32 @@ it('keeps a selected close-up across bag deletion, sync and restore, then revert
   await syncOnce(desktop, cloud)
   expect(partPhotoHash(await desktop.db.parts.get(partId), [])).toBe(imageBlob)
   expect(await desktop.referencedBlobs()).toEqual(new Set([imageBlob]))
+})
+
+it('syncs a bag cover independently of the part thumbnail and falls back when removed', async () => {
+  const phone = await device()
+  const desktop = await device()
+  const cloud = new MemoryProvider()
+  const close = appendBagPhotos({}, 'closeUpPhotoBlobs', [new Uint8Array([1])])
+  const photos = await saveBagPhotos(phone, appendBagPhotos(close, 'bagPhotoBlobs', [new Uint8Array([2])]))
+  const [first, second] = photos.photoOrder!
+  const { partId, stockId } = await recordBag(phone, buildInventory([], [], [], []), {
+    part: { mpn: 'NE555P', thumbnailBlob: first }, locationId: 'box', ...photos,
+  })
+  const original = (await phone.db.stock.get(stockId))!
+  expect(bagGallery(original)).toEqual({ photos: [first, second], cover: first })
+  await phone.put('stock', stockId, { coverPhotoHash: second })
+  expect((await syncOnce(phone, cloud)).blobsUploaded).toBe(2)
+  await syncOnce(desktop, cloud)
+  const stock = (await desktop.db.stock.get(stockId))!
+  expect(stock.lastSeenAt).toBe(original.lastSeenAt)
+  expect(bagGallery(stock).cover).toBe(second)
+  expect((await desktop.db.parts.get(partId))?.thumbnailBlob).toBe(first)
+  await updateStock(desktop, stockId, await saveBagPhotos(desktop, { ...stock, bagPhotoBlobs: [] }, stock))
+  await syncOnce(desktop, cloud)
+  await syncOnce(phone, cloud)
+  const updated = (await phone.db.stock.get(stockId))!
+  expect(updated.coverPhotoHash).toBeUndefined()
+  expect(bagGallery(updated)).toEqual({ photos: [first], cover: first })
+  expect(await phone.referencedBlobs()).toEqual(new Set([first]))
 })

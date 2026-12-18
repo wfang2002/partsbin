@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BagPhoto, BagPhotos } from '../domain/bagPhotos'
+import { appendBagPhotos, type BagPhoto, type BagPhotos } from '../domain/bagPhotos'
 import { pickFiles } from '../platform/files'
 import { toJpeg } from '../platform/image'
 import { scanner } from '../scan'
@@ -29,7 +29,7 @@ export function BagPhotoEditor({ value, onChange, busy, onBusy }: {
       const items = []
       for (const file of files) if (file) items.push(await toJpeg(file))
       const key = closeUp ? 'closeUpPhotoBlobs' : 'bagPhotoBlobs'
-      if (items.length) onChange({ ...value, [key]: [...(value[key] ?? []), ...items] })
+      if (items.length) onChange(appendBagPhotos(value, key, items))
     } catch (error) {
       toast(errorText(error), 'error')
     } finally {

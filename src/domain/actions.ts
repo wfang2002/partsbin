@@ -104,6 +104,7 @@ export interface StockFields {
   labelPhotoBlob?: string
   bagPhotoBlobs?: string[]
   closeUpPhotoBlobs?: string[]
+  photoOrder?: string[]
 }
 
 export async function addStock(store: Store, fields: StockFields): Promise<string> {
@@ -151,6 +152,7 @@ export interface NewBag {
   labelPhotoBlob?: string
   bagPhotoBlobs?: string[]
   closeUpPhotoBlobs?: string[]
+  photoOrder?: string[]
 }
 
 /**
@@ -199,6 +201,7 @@ export async function recordBag(
       labelPhotoBlob: bag.labelPhotoBlob,
       bagPhotoBlobs: bag.bagPhotoBlobs,
       closeUpPhotoBlobs: bag.closeUpPhotoBlobs,
+      photoOrder: bag.photoOrder,
       lastSeenAt: Date.now(),
     },
   })

@@ -22,6 +22,7 @@ import type { Crop } from '../../platform/thumbnail'
 import { ThumbnailCrop } from '../ThumbnailCrop'
 import { toBase64 } from '../../util/crypto'
 import { Photo } from '../Photo'
+import { BagGallery } from '../BagGallery'
 import { StockEditor } from '../StockEditor'
 import {
   Button,
@@ -149,18 +150,8 @@ export function PartPage() {
           {stock.map((s) => {
             const where = pathLabel(inv, s.locationId)
             return (
-            <li key={s.id} className="flex flex-wrap items-stretch gap-2">
-              {[...(s.bagPhotoBlobs ?? []), ...(s.closeUpPhotoBlobs ?? [])].map((hash, index) =>
-                <Photo key={index} hash={hash} alt={'Bag photo ' + (index + 1) + ' in ' + where}
-                  zoomable className="size-16 rounded-lg" />)}
-              {s.labelPhotoBlob ? (
-                <Photo
-                  hash={s.labelPhotoBlob}
-                  alt={`Label of the bag in ${where}`}
-                  zoomable
-                  className="size-16 shrink-0 rounded-lg"
-                />
-              ) : null}
+            <li key={s.id} className="flex items-stretch gap-2">
+              <BagGallery stock={s} where={where} />
               <Link
                 to={`/locations/${s.locationId}`}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line bg-surface p-3 hover:border-accent"

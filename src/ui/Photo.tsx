@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useBlobUrl } from '../app/context'
 import { cx, Button, Sheet } from './kit'
 
@@ -64,12 +64,14 @@ export function ZoomablePhoto({
   frameClassName = 'h-64',
   hint = 'Pinch or double-tap to enlarge the label.',
   subject = 'the label',
+  controls,
 }: {
   src: string
   alt: string
   frameClassName?: string
   hint?: string
   subject?: string
+  controls?: ReactNode
 }) {
   const frame = useRef<HTMLDivElement>(null)
   const view = useRef({ scale: 1, x: 0, y: 0 })
@@ -194,24 +196,26 @@ export function ZoomablePhoto({
       </div>
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-muted">{hint}</p>
-        <div className="flex shrink-0 gap-1">
-          <Button
-            small
-            disabled={shown.scale <= MIN_SCALE}
-            aria-label={`Make ${subject} smaller`}
-            onClick={() => apply(shown.scale / 1.5, shown.x, shown.y)}
-          >
-            Smaller
-          </Button>
-          <Button
-            small
-            disabled={shown.scale >= MAX_SCALE}
-            aria-label={`Enlarge ${subject}`}
-            onClick={() => apply(shown.scale * 1.5, shown.x, shown.y)}
-          >
-            Larger
-          </Button>
-        </div>
+        {controls ?? (
+          <div className="flex shrink-0 gap-1">
+            <Button
+              small
+              disabled={shown.scale <= MIN_SCALE}
+              aria-label={`Make ${subject} smaller`}
+              onClick={() => apply(shown.scale / 1.5, shown.x, shown.y)}
+            >
+              Smaller
+            </Button>
+            <Button
+              small
+              disabled={shown.scale >= MAX_SCALE}
+              aria-label={`Enlarge ${subject}`}
+              onClick={() => apply(shown.scale * 1.5, shown.x, shown.y)}
+            >
+              Larger
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )

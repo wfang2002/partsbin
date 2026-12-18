@@ -54,6 +54,9 @@ export interface Stock {
   labelPhotoBlob?: BlobRef
   bagPhotoBlobs?: BlobRef[]
   closeUpPhotoBlobs?: BlobRef[]
+  /** Presentation metadata only. The photo fields above own the blobs. */
+  photoOrder?: string[]
+  coverPhotoHash?: string
   /** Milliseconds since the epoch. */
   lastSeenAt: number
 }

@@ -1,22 +1,51 @@
-import type { Part } from './types'
+import type { Part, Stock } from './types'
 import type { Store } from '../db/store'
 
 export type BagPhoto = string | Uint8Array
 export interface BagPhotos {
   bagPhotoBlobs?: BagPhoto[]
   closeUpPhotoBlobs?: BagPhoto[]
+  photoOrder?: BagPhoto[]
+}
+
+// Only order current attachments. Older devices may add or remove photos without updating metadata.
+function ordered<T>(whole: T[] = [], close: T[] = [], order: T[] = []) {
+  const members = new Set([...whole, ...close])
+  return [...new Set([...order.filter(item => members.has(item)), ...members])]
+}
+
+export function bagGallery(stock: Pick<Stock, 'labelPhotoBlob' | 'bagPhotoBlobs' | 'closeUpPhotoBlobs' | 'photoOrder' | 'coverPhotoHash'>) {
+  const attachments = ordered(stock.bagPhotoBlobs, stock.closeUpPhotoBlobs, stock.photoOrder)
+  const photos = stock.labelPhotoBlob ? [...new Set([stock.labelPhotoBlob, ...attachments])] : attachments
+  const cover = stock.coverPhotoHash && photos.includes(stock.coverPhotoHash) ? stock.coverPhotoHash : photos[0]
+  return { photos, cover }
+}
+
+export function appendBagPhotos(value: BagPhotos, key: 'bagPhotoBlobs' | 'closeUpPhotoBlobs', items: Uint8Array[]): BagPhotos {
+  return {
+    ...value,
+    [key]: [...(value[key] ?? []), ...items],
+    photoOrder: [...ordered(value.bagPhotoBlobs, value.closeUpPhotoBlobs, value.photoOrder), ...items],
+  }
 }
 
 // Keep new JPEGs in memory until Save. Existing references need no download.
-export async function saveBagPhotos(store: Store, photos: BagPhotos) {
-  const save = async (items?: BagPhoto[]) => {
-    if (!items) return
-    const hashes = await Promise.all(items.map(item => typeof item === 'string' ? item : store.putBlob(item)))
-    return [...new Set(hashes)]
-  }
+export async function saveBagPhotos(store: Store, photos: BagPhotos, previous?: Stock) {
+  const { bagPhotoBlobs, closeUpPhotoBlobs, photoOrder } = photos
+  const wholeChanged = bagPhotoBlobs !== previous?.bagPhotoBlobs
+  const closeChanged = closeUpPhotoBlobs !== previous?.closeUpPhotoBlobs
+  const hashes = new Map<BagPhoto, string>()
+  const items = ordered(bagPhotoBlobs, closeUpPhotoBlobs, photoOrder)
+  for (const item of items) hashes.set(item, typeof item === 'string' ? item : await store.putBlob(item))
+  const refs = (list: BagPhoto[]) => [...new Set(list.map(item => hashes.get(item)!))]
+  const order = refs(items)
+  const clearCover = previous?.coverPhotoHash && previous.coverPhotoHash !== previous.labelPhotoBlob &&
+    !order.includes(previous.coverPhotoHash)
   return {
-    ...(photos.bagPhotoBlobs && { bagPhotoBlobs: await save(photos.bagPhotoBlobs) }),
-    ...(photos.closeUpPhotoBlobs && { closeUpPhotoBlobs: await save(photos.closeUpPhotoBlobs) }),
+    ...(wholeChanged && bagPhotoBlobs && { bagPhotoBlobs: refs(bagPhotoBlobs) }),
+    ...(closeChanged && closeUpPhotoBlobs && { closeUpPhotoBlobs: refs(closeUpPhotoBlobs) }),
+    ...((wholeChanged || closeChanged) && { photoOrder: order }),
+    ...(clearCover && { coverPhotoHash: undefined }),
   }
 }
 

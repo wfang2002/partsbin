@@ -72,7 +72,7 @@ export function StockEditor({ stock, onClose }: { stock: Stock; onClose: () => v
   })
   const [locationId, setLocationId] = useState<string | null>(stock.locationId)
   const [photos, setPhotos] = useState<BagPhotos>({
-    bagPhotoBlobs: stock.bagPhotoBlobs, closeUpPhotoBlobs: stock.closeUpPhotoBlobs,
+    bagPhotoBlobs: stock.bagPhotoBlobs, closeUpPhotoBlobs: stock.closeUpPhotoBlobs, photoOrder: stock.photoOrder,
   })
   const [photoBusy, setPhotoBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -81,10 +81,7 @@ export function StockEditor({ stock, onClose }: { stock: Stock; onClose: () => v
     if (!locationId) return
     try {
       await updateStock(store, stock.id, {
-        ...await saveBagPhotos(store, {
-          bagPhotoBlobs: photos.bagPhotoBlobs === stock.bagPhotoBlobs ? undefined : photos.bagPhotoBlobs,
-          closeUpPhotoBlobs: photos.closeUpPhotoBlobs === stock.closeUpPhotoBlobs ? undefined : photos.closeUpPhotoBlobs,
-        }),
+        ...await saveBagPhotos(store, photos, stock),
         qty: quantity.qty,
         qtyApprox: quantity.qtyApprox,
         locationId,
