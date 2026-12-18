@@ -1,6 +1,6 @@
 import type { Store } from '../db/store'
 import type { Inventory } from '../domain/inventory'
-import { mpnKey } from '../domain/inventory'
+import { buildInventory, mpnKey } from '../domain/inventory'
 import type { OrderLine, Purchase } from '../domain/types'
 import { sha256Hex } from '../util/crypto'
 import { findColumns, normalizeHeader, parseCount, parseCsv } from './csv'
@@ -137,6 +137,46 @@ export function planImport(inv: Inventory, purchases: Purchase[]) {
     const key = mpnKey(o.mpn)
     const partId = linked.get(o.id) ?? parts.get(key || mpnKey(o.distributorPn))
     return partId ? { ...o, partId } : o
+  })
+}
+
+/** Link unambiguous pending lines to existing inventory without recording new stock. */
+export async function autoMatchPendingOrders(store: Store) {
+  const { db } = store
+  return db.transaction('rw', db.tables, async () => {
+    const [parts, orders] = await Promise.all([db.parts.toArray(), db.orders.toArray()])
+    const inv = buildInventory([], parts.filter(p => !p.deleted), [], [], orders.filter(o => !o.deleted))
+    const candidates = new Map<string, Set<string>>()
+    const add = (key: string | undefined, partId: string) => {
+      if (!key) return
+      const ids = candidates.get(key) ?? new Set<string>()
+      ids.add(partId)
+      candidates.set(key, ids)
+    }
+    const supplierKey = (supplier?: string, number?: string) => {
+      const name = supplier?.trim().toLowerCase()
+      const pn = mpnKey(number)
+      return name && pn ? `${name}:${pn}` : undefined
+    }
+    for (const part of inv.parts) {
+      add(mpnKey(part.mpn), part.id)
+      add(supplierKey('LCSC', part.specs.LCSC), part.id)
+      for (const line of inv.ordersByPart.get(part.id) ?? []) {
+        add(supplierKey(line.supplier, line.distributorPn), part.id)
+      }
+    }
+
+    const changes = inv.pendingOrders.flatMap(line => {
+      const keys = [
+        mpnKey(line.mpn || line.distributorPn),
+        supplierKey(line.supplier, line.distributorPn),
+      ]
+      const matches = new Set(keys.flatMap(key => key ? [...(candidates.get(key) ?? [])] : []))
+      const [partId] = matches
+      return matches.size === 1 ? [{ table: 'orders' as const, id: line.id, fields: { partId } }] : []
+    })
+    await store.write(changes)
+    return { matched: changes.length, remaining: inv.pendingOrders.length - changes.length }
   })
 }
 

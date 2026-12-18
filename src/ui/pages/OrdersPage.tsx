@@ -1,10 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useApp } from '../../app/context'
 import { formatQty, partTitle, pathLabel, totalQty } from '../../domain/inventory'
 import type { Purchase } from '../../domain/types'
-import { groupOrders, matchesOrder, parseOrderTable } from '../../import/orders'
+import { autoMatchPendingOrders, groupOrders, matchesOrder, parseOrderTable } from '../../import/orders'
 import { saveFile } from '../../platform/files'
 import { OrderDetails } from '../OrderDetails'
 import { Button, Card, EmptyState, Icon, Input, PageHeader, count, errorText, useToast } from '../kit'
@@ -25,7 +25,20 @@ function PartSearch() {
 }
 
 export function OrdersPage() {
-  const { inv } = useApp()
+  const { inv, store } = useApp()
+  const toast = useToast()
+  const [matching, setMatching] = useState(false)
+  const matchPending = async () => {
+    setMatching(true)
+    try {
+      const { matched, remaining } = await autoMatchPendingOrders(store)
+      toast(`Linked ${count(matched, 'order line')}. ${remaining} still pending.`)
+    } catch (error) {
+      toast(errorText(error), 'error')
+    } finally {
+      setMatching(false)
+    }
+  }
   const [params] = useSearchParams()
   const query = params.get('q')?.trim() ?? ''
   const groups = useMemo(() => groupOrders(inv.orders), [inv.orders])
@@ -38,7 +51,12 @@ export function OrdersPage() {
       <PageHeader title="Orders" actions={<ImportOrdersButton />} />
       <div className="space-y-3 p-3">
         <PartSearch />
-        <p className="text-sm text-muted">{count(results.length, 'order')} {query && 'found'}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted">{count(results.length, 'order')} {query && 'found'}</p>
+          {inv.pendingOrders.length > 0 && (
+            <Button small busy={matching} onClick={matchPending}>Auto-match pending intake</Button>
+          )}
+        </div>
         {results.length === 0 && (
           <EmptyState title={query ? 'No matching orders' : 'No orders yet'}>
             {query ? 'Try another part number or description.' : 'Import a CSV to see purchases and current stock here.'}

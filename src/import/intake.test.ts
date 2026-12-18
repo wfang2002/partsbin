@@ -4,7 +4,7 @@ import { createPart, recordBag } from '../domain/actions'
 import { buildInventory } from '../domain/inventory'
 import { buildIndex, search } from '../search'
 import { exportZip, importZip } from '../sync/zip'
-import { groupOrders, matchesOrder, parseOrderTable, pendingMatches, planImport, readOrderBatch, readPurchases, saveOrders } from './orders'
+import { autoMatchPendingOrders, groupOrders, matchesOrder, parseOrderTable, pendingMatches, planImport, readOrderBatch, readPurchases, saveOrders } from './orders'
 
 async function inventory(store: Store) {
   return buildInventory([], await store.db.parts.toArray(), await store.db.stock.toArray(),
@@ -156,4 +156,32 @@ it('reports unreadable and invalid files without preparing any writes', async ()
   expect(batch.lines).toEqual([])
   expect(batch.sources.size).toBe(0)
   expect(batch.reports.every((r) => r.error)).toBe(true)
+})
+
+it('links exact pending matches without changing inventory or resolving conflicting identifiers', async () => {
+  const store = await Store.open('auto-match-pending')
+  const a = await createPart(store, { mpn: 'ABC-10', specs: { LCSC: 'C100' } })
+  const b = await createPart(store, { mpn: 'DEF20' })
+  await createPart(store, { mpn: 'DUP' })
+  await createPart(store, { mpn: 'DUP' })
+  await store.put('stock', 'bag', { partId: a, locationId: 'box', qty: 7, lastSeenAt: 1 })
+  const fileName = 'test.csv'
+  await store.write([
+    { table: 'orders', id: 'linked', fields: { fileName, partId: b, supplier: 'Mouser', distributorPn: 'M20' } },
+    { table: 'orders', id: 'mpn', fields: { fileName, mpn: 'abc10', qty: 30, importedAt: 1 } },
+    { table: 'orders', id: 'lcsc', fields: { fileName, supplier: 'LCSC', distributorPn: 'C100' } },
+    { table: 'orders', id: 'history', fields: { fileName, supplier: 'Mouser', distributorPn: 'M20' } },
+    { table: 'orders', id: 'conflict', fields: { fileName, mpn: 'ABC10', supplier: 'Mouser', distributorPn: 'M20' } },
+    { table: 'orders', id: 'duplicate', fields: { fileName, mpn: 'DUP' } },
+    { table: 'orders', id: 'unknown', fields: { fileName, supplier: 'Digi-Key', distributorPn: 'M20' } },
+  ])
+
+  expect(await autoMatchPendingOrders(store)).toEqual({ matched: 3, remaining: 3 })
+  expect(await autoMatchPendingOrders(store)).toEqual({ matched: 0, remaining: 3 })
+  const after = await inventory(store)
+  expect(after.ordersByPart.get(a)?.map(line => line.id).sort()).toEqual(['lcsc', 'mpn'])
+  expect(after.ordersByPart.get(b)?.map(line => line.id).sort()).toEqual(['history', 'linked'])
+  expect(after.pendingOrders.map(line => line.id).sort()).toEqual(['conflict', 'duplicate', 'unknown'])
+  expect(after.stock).toMatchObject([{ id: 'bag', qty: 7, locationId: 'box' }])
+  expect(await store.db.orders.get('mpn')).toMatchObject({ qty: 30, importedAt: 1 })
 })
