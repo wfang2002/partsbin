@@ -148,7 +148,7 @@ export function LookupControl({
       } else {
         const missing = mode === 'lcsc'
           ? `LCSC does not list ${[code, number].filter(Boolean).join(' or ')}.`
-          : `No distributor lists "${number}".`
+          : `No configured distributor returned a match for "${number}".`
         setMessage({ tone: 'warn', text: errors.join(' ') || missing })
       }
     } catch (e) {
@@ -173,6 +173,7 @@ export function LookupControl({
     return () => clearTimeout(timer)
   }, [autoLcsc, autoMpn, lcsc?.code, lcsc?.pn])
 
+  const distributorQuery = mpn.trim() || lcsc?.pn?.trim() || lcsc?.code?.trim() || ''
   return (
     <div className="mt-2 space-y-2">
       <div className="flex flex-wrap gap-2">
@@ -180,10 +181,8 @@ export function LookupControl({
           small
           icon="search"
           busy={busy === 'online'}
-          disabled={!!busy || (!mpn.trim() && !lcsc?.code)}
-          onClick={() => lcsc
-            ? run('lcsc', mpn.trim() || lcsc.pn || '', lcsc.code)
-            : run('online', mpn)}
+          disabled={!!busy || !distributorQuery}
+          onClick={() => run('online', distributorQuery)}
         >
           Search Distributor
         </Button>

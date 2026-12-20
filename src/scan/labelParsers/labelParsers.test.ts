@@ -249,6 +249,16 @@ describe('parseLabel', () => {
     })
   })
 
+  it('reads the printed MPN on a Digi-Key label without classifying it as LCSC', () => {
+    const text = 'DIGI-KEY\nMFG P/N: 500R07S1R8BV4T\nQTY: 10'
+    expect(parseLabel([], text)).toMatchObject({
+      source: 'ocr',
+      mpn: '500R07S1R8BV4T',
+      confidence: 'high',
+      qty: 10,
+    })
+  })
+
   it('uses LCSC when the printed label says LCSC.COM', () => {
     const text = 'LCSC.COM\nC1525\nP/N: CL05B104KO5NNNC\nQTY: 20'
     const label = parseLabel([], text)

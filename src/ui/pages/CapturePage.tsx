@@ -91,7 +91,6 @@ interface Capture {
 }
 
 function lcscLookupOf(label: ParsedLabel): { code?: string; pn?: string } | undefined {
-  if (label.source === 'ai' && label.mpn) return { pn: label.mpn }
   if (label.source !== 'lcsc') return undefined
   const code = label.distributorPn
   const pn = label.mpn && label.mpn.toUpperCase() !== code?.toUpperCase() ? label.mpn : undefined
@@ -160,7 +159,7 @@ export function CapturePage() {
     status: LABEL_SOURCE[label.source],
     lcscLookup: lcscLookupOf(label),
     autoMpn:
-      label.source === 'lcsc' || label.source === 'ai'
+      label.source === 'lcsc'
         ? undefined
         : label.mpn && label.confidence === 'high'
           ? label.mpn

@@ -6,7 +6,7 @@ import { useApp } from '../../app/context'
 import { savePartImage, partFieldsFromInfo } from '../../app/services'
 import { searchCloseUps, cropSource } from '../../domain/bagPhotos'
 import { deletePart, updatePart } from '../../domain/actions'
-import { formatQty, partPhotoHash, partTitle, pathLabel, totalQty } from '../../domain/inventory'
+import { formatQty, mpnKey, partPhotoHash, partTitle, pathLabel, totalQty } from '../../domain/inventory'
 import type { Part, Stock } from '../../domain/types'
 import type { PartInfo } from '../../enrich/lookup'
 import { openExternal } from '../../platform/open'
@@ -253,11 +253,14 @@ export function EditPartSheet({ part, onClose }: { part: Part; onClose: () => vo
         toast('Enter a part number or a description.', 'error')
         return
       }
-      if (found && (found.source !== 'ai' || found.mpn === fields.mpn)) {
+      if (found && fields.mpn && mpnKey(found.mpn) === mpnKey(fields.mpn)) {
         fields.source = found.source
         if (found.sources?.length) fields.sources = found.sources
-        // Keep a picture only if the part has none yet.
-        if (!part.imageBlob) fields.imageBlob = await savePartImage(store, found)
+        // A distributor result can refresh the default photo. AI only fills an empty slot.
+        if (found.source !== 'ai' || !part.imageBlob) {
+          const photo = await savePartImage(store, found)
+          if (photo) fields.imageBlob = photo
+        }
       }
       if (cropped) {
         fields.thumbnailBlob = await store.putBlob(cropped.bytes)
