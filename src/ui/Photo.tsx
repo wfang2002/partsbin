@@ -62,7 +62,8 @@ export function ZoomablePhoto({
   src,
   alt,
   frameClassName = 'h-64',
-  hint = 'Pinch or double-tap to enlarge the label.',
+  hint,
+  extraControl,
   subject = 'the label',
   controls,
 }: {
@@ -70,6 +71,7 @@ export function ZoomablePhoto({
   alt: string
   frameClassName?: string
   hint?: string
+  extraControl?: ReactNode
   subject?: string
   controls?: ReactNode
 }) {
@@ -195,9 +197,9 @@ export function ZoomablePhoto({
         />
       </div>
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted">{hint}</p>
+        {hint && <p className="text-sm text-muted">{hint}</p>}
         {controls ?? (
-          <div className="flex shrink-0 gap-1">
+          <div className="flex flex-wrap gap-1">
             <Button
               small
               disabled={shown.scale <= MIN_SCALE}
@@ -214,6 +216,7 @@ export function ZoomablePhoto({
             >
               Larger
             </Button>
+            {extraControl}
           </div>
         )}
       </div>

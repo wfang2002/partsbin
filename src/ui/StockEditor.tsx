@@ -33,7 +33,7 @@ export function QuantityInput({
   return (
     <Field label="Quantity" hint="Leave empty if you do not want to count.">
       <div className="flex flex-wrap items-center gap-2">
-        <div className={action ? 'flex w-full items-center gap-2' : 'contents'}>
+        <div className={action ? 'flex w-full items-center justify-between gap-2' : 'contents'}>
           <Input
             type="number"
             inputMode="numeric"

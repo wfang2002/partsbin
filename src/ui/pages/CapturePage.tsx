@@ -58,7 +58,7 @@ const LABEL_SOURCE: Record<ParsedLabel['source'], string> = {
   mouser: 'Read from the Mouser barcode.',
   lcsc: 'Read from the LCSC label.',
   barcode: 'Read from the barcode.',
-  ocr: 'Read from the printed text. Check the part number.',
+  ocr: '',
   ai: 'Read by AI. Check the details.',
   none: 'Nothing on the label could be read. Type the details in, or try another photo.',
 }
@@ -126,6 +126,7 @@ export function CapturePage() {
   const [capture, setCapture] = useState<Capture | null>(null)
   /** Quantity when adding a bag of a part that is already known. */
   const [fixedPhotos, setFixedPhotos] = useState<BagPhotos>({})
+  const [expandedPhotoId, setExpandedPhotoId] = useState<string>()
   const [photoBusy, setPhotoBusy] = useState(false)
   const [fixedQuantity, setFixedQuantity] = useState<Quantity>({})
   const [reading, setReading] = useState(false)
@@ -551,7 +552,20 @@ export function CapturePage() {
           <>
             <Card className="space-y-3 p-3">
               {capture.photoUrl ? (
-                <ZoomablePhoto src={capture.photoUrl} alt="The label you photographed" />
+                <ZoomablePhoto
+                  src={capture.photoUrl}
+                  alt="The label you photographed"
+                  extraControl={
+                    <Button
+                      small
+                      aria-expanded={expandedPhotoId === capture.id}
+                      disabled={photoBusy}
+                      onClick={() => setExpandedPhotoId(id => id === capture.id ? undefined : capture.id)}
+                    >
+                      {expandedPhotoId === capture.id ? 'Hide photos' : 'Add photos'}
+                    </Button>
+                  }
+                />
               ) : null}
               {capture.status ? (
                 <Banner tone={capture.draft.mpn || capture.draft.description ? 'info' : 'warn'}>
@@ -563,6 +577,13 @@ export function CapturePage() {
                   {warning}
                 </Banner>
               ))}
+              {(!capture.photoUrl || expandedPhotoId === capture.id) && (
+                <BagPhotoEditor key={capture.id} value={capture.photos ?? {}}
+                  busy={photoBusy} onBusy={setPhotoBusy} onChange={photos => {
+                    if (reviewIdRef.current !== reviewId) return
+                    setCapture(current => current?.id === capture.id ? { ...current, photos } : current)
+                  }} />
+              )}
               {capture.photoJpeg ? (
                 <Button small icon="sparkle" busy={aiBusy} onClick={() => readWithAi(capture)}>
                   Read with AI
@@ -570,11 +591,6 @@ export function CapturePage() {
               ) : null}
               {existing ? <DuplicateNotice part={existing} locationId={locationId} /> : null}
 
-              <BagPhotoEditor key={capture.id} value={capture.photos ?? {}}
-                busy={photoBusy} onBusy={setPhotoBusy} onChange={photos => {
-                  if (reviewIdRef.current !== reviewId) return
-                  setCapture(current => current?.id === capture.id ? { ...current, photos } : current)
-                }} />
               <PartForm
                 draft={capture.draft}
                 onChange={setDraft}
