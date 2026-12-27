@@ -3,7 +3,7 @@ import { OrderDetails } from '../OrderDetails'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { labelJobs } from '../../app/labelJobs'
+import { labelJobs, readingStatus, useReadingStatus } from '../../app/labelJobs'
 import { LabelProgress } from '../LabelProgress'
 import { autoConfirmLabel } from '../../app/autoConfirm'
 import { readLabelWithAi } from '../../ai/label'
@@ -198,11 +198,6 @@ export function CapturePage() {
         photoUrl,
       },
     )
-    if (item.state === 'reading') {
-      next.status = labelJobs.has(item.id)
-        ? 'Reading the label…'
-        : 'Waiting for results from another device. You can review this photo now.'
-    }
     return next
   }
 
@@ -228,6 +223,8 @@ export function CapturePage() {
   }
 
   const activeLabel = inbox.find(item => item.id === reviewId)
+  const readingStatusText = useReadingStatus(activeLabel)
+  const status = capture?.awaitingReading ? readingStatusText : capture?.status
   const reviewGone = !!reviewId && !activeLabel && !saving
   const readingArrived = useEffectEvent((next: InboxItem) => {
     const id = next.id
@@ -323,8 +320,14 @@ export function CapturePage() {
     }
   }
 
-  const openReview = async (item: InboxItem) => {
-    const data = await store.getBlob(item.photoHash)
+  const openReview = async (selected: InboxItem) => {
+    const data = await store.getBlob(selected.photoHash)
+    // Recognition or another review may have finished while the photo loaded.
+    const item = await store.getInbox(selected.id)
+    if (!item) {
+      closeReview()
+      return
+    }
     if (!data) {
       sync.schedule(0)
       toast('The label photo has not downloaded yet. Sync and try again.', 'error')
@@ -610,9 +613,9 @@ export function CapturePage() {
                   }
                 />
               ) : null}
-              {capture.status ? (
-                <Banner tone={capture.draft.mpn || capture.draft.description ? 'info' : 'warn'}>
-                  {capture.status}
+              {status ? (
+                <Banner tone={capture.awaitingReading || capture.draft.mpn || capture.draft.description ? 'info' : 'warn'}>
+                  {status}
                 </Banner>
               ) : null}
               {capture.warnings.map((warning) => (
@@ -737,8 +740,7 @@ export function CapturePage() {
               <ul className="divide-y divide-line">
                 {inbox.map((item) => {
                   const where = pathLabel(inv, item.locationId)
-                  const name = item.mpn || item.description ||
-                    (item.state === 'reading' && labelJobs.has(item.id) ? 'Reading the label…' : 'Label')
+                  const name = item.mpn || item.description || readingStatus(item) || 'Label'
                   return (
                     <li key={item.id}>
                       <button

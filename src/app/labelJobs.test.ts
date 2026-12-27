@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { labelJobs } from './labelJobs'
+import { labelJobs, readingStatus } from './labelJobs'
 
 it('tracks overlapping photos and retains totals between shots until the batch drains', () => {
   labelJobs.setPhotographing(true)
@@ -15,4 +15,15 @@ it('tracks overlapping photos and retains totals between shots until the batch d
   expect(labelJobs.snapshot()).toEqual({ done: 2, total: 3 })
   labelJobs.finish('b')
   expect(labelJobs.snapshot()).toEqual({ done: 0, total: 0 })
+})
+
+it('only shows reading while this device has a live job for the unfinished photo', () => {
+  const photo = { id: 'phone', state: 'reading' as const }
+  expect(readingStatus(photo)).toBeUndefined()
+  labelJobs.start(photo.id, false)
+  expect(readingStatus(photo)).toBe('Reading the label…')
+  expect(readingStatus({ ...photo, state: 'ready' })).toBeUndefined()
+  expect(readingStatus({ ...photo, id: 'synced' })).toBeUndefined()
+  labelJobs.finish(photo.id)
+  expect(readingStatus(photo)).toBeUndefined()
 })
