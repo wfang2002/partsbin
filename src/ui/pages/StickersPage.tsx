@@ -177,8 +177,7 @@ export function StickersPage() {
           <>
             <div className="no-print">
               <p className="text-sm text-muted">
-                Stick these on your boxes. Scanning one opens the box, or selects it when putting
-                parts away.
+                Stick these on your boxes. Scan a sticker to open the box or select it when adding parts.
               </p>
               <ul className="mt-3 max-h-56 overflow-y-auto rounded-xl border border-line bg-surface">
                 {candidates.map((location) => (

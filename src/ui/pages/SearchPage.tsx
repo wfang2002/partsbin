@@ -115,7 +115,7 @@ export function SearchPage() {
               <summary className="cursor-pointer font-medium">
                 Pending intake orders ({inv.pendingOrders.length})
               </summary>
-              <p className="my-2 text-sm text-muted">Scan or enter a part in Add to confirm its order and put it away.</p>
+              <p className="my-2 text-sm text-muted">Use the Add tab to scan or enter a part, confirm its order, and add it to inventory.</p>
               <div className="space-y-2">
                 {inv.pendingOrders.map((o) => <PendingOrder key={o.id} order={o} />)}
               </div>
@@ -248,7 +248,7 @@ function Overview({ inv }: { inv: Inventory }) {
   if (inv.locations.length === 0) {
     return (
       <EmptyState title="Start with where things are">
-        <p>Add your rooms, racks and boxes first. Then put parts away into them.</p>
+        <p>Add your rooms, racks and boxes first. Then add parts to those locations.</p>
         <Link to="/locations" className="mt-4 inline-block font-medium text-accent">
           Add a place
         </Link>
@@ -260,7 +260,7 @@ function Overview({ inv }: { inv: Inventory }) {
       <EmptyState title="No parts yet">
         <p>Photograph a bag label to record what it is and where it goes.</p>
         <Link to="/add" className="mt-4 inline-block font-medium text-accent">
-          Put parts away
+          Add parts
         </Link>
       </EmptyState>
     )
@@ -271,7 +271,7 @@ function Overview({ inv }: { inv: Inventory }) {
         {count(inv.parts.length, 'part')} in {count(inv.stock.length, 'bag')} across{' '}
         {count(inv.locations.length, 'place')}. Try "10k 0603", "esp32" or a box name.
       </Banner>
-      <SectionTitle>Recently put away</SectionTitle>
+      <SectionTitle>Recently added</SectionTitle>
       <ul className="space-y-2">
         {recent.map((s) => {
           const part = inv.partById.get(s.partId)

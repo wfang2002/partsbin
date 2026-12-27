@@ -509,7 +509,7 @@ export function CapturePage() {
             ? `Confirm label ${Math.max(inbox.findIndex((row) => row.id === reviewId), 0) + 1} of ${inbox.length}`
             : fixedPart
               ? `Add a bag of ${partTitle(fixedPart)}`
-              : 'Put parts away'
+              : 'Add parts'
         }
         onBack={
           reviewId
@@ -532,7 +532,7 @@ export function CapturePage() {
                   </Link>
                 </>
               ) : (
-                'Stays selected, so you can put away one bag after another.'
+                'This location stays selected as you add more bags.'
               )
             }
           >
@@ -723,7 +723,7 @@ export function CapturePage() {
 
         {session.length > 0 && !capture ? (
           <>
-            <SectionTitle>Put away just now</SectionTitle>
+            <SectionTitle>Just added</SectionTitle>
             <ul className="space-y-2">
               {session.map((entry, index) => {
                 const part = inv.partById.get(entry.partId)

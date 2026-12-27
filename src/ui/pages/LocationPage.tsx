@@ -173,7 +173,7 @@ export function LocationPage() {
                 icon="plus"
                 onClick={() => navigate(`/add?loc=${location.id}`)}
               >
-                Put parts away here
+                Add parts here
               </Button>
               <Button icon="camera" busy={photoBusy} onClick={takePhoto}>
                 {location.photoBlob ? 'Replace photo' : 'Add photo'}
