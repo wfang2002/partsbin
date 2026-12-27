@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildInventory } from '../domain/inventory'
 import type { Location, Part, Stock } from '../domain/types'
-import { buildIndex, search } from './index'
+import { buildPickList } from '../domain/picklist'
+import { buildIndex, search, searchAlternatives } from './index'
 import { canonicalValue, joinSplitValues, parseValue } from './values'
 
 describe('parseValue', () => {
@@ -100,6 +101,23 @@ describe('search', () => {
     search(index, query)
       .filter((h) => h.kind === 'part')
       .map((h) => h.id)
+
+  it('browses inventory and excludes the current part and non-part hits', () => {
+    expect(searchAlternatives(index, inv, '', 'r10k')).toEqual(inv.parts.filter(p => p.id !== 'r10k'))
+    expect(searchAlternatives(index, inv, 'Garage').map(p => p.id)).toEqual(['r10k'])
+    expect(searchAlternatives(index, inv, '100nF 0805').map(p => p.id)).toEqual(['c100n0805'])
+    expect(searchAlternatives(index, inv, 'no-such-device')).toEqual([])
+  })
+
+  it('uses a manually selected inventory part for an otherwise missing project row', () => {
+    const line = { mpn: 'Unavailable', qty: 1 }
+    const [alternative] = searchAlternatives(index, inv, '10k 0603')
+    const [matched] = buildPickList(inv, [{ ...line, partId: alternative.id }])
+    expect(matched.part?.id).toBe('r10k')
+    expect(matched.status).toBe('uncounted')
+    expect(matched.stock[0].locationId).toBe('box12')
+    expect(buildPickList(inv, [line])[0].status).toBe('missing')
+  })
 
   it('matches resistor values written differently', () => {
     expect(ids('10k 0603')).toEqual(['r10k'])

@@ -162,3 +162,14 @@ export function search(index: MiniSearch<SearchDoc>, query: string): SearchHit[]
     return { kind: kind as SearchHit['kind'], id, score: r.score }
   })
 }
+
+/** Manual project matches may use any inventory part except the current selection. */
+export function searchAlternatives(
+  index: MiniSearch<SearchDoc>, inv: Inventory, query: string, currentId?: string,
+) {
+  const parts = query.trim() ? search(index, query).flatMap(hit => {
+    const part = hit.kind === 'part' && inv.partById.get(hit.id)
+    return part ? [part] : []
+  }) : inv.parts
+  return parts.filter(part => part.id !== currentId)
+}

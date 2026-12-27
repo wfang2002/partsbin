@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useApp } from '../../app/context'
 import { createProject, deleteProject, updateProject } from '../../domain/actions'
-import { formatQty, partPhotoHash, partTitle, pathLabel } from '../../domain/inventory'
+import { formatQty, partPhotoHash, partSubtitle, partTitle, pathLabel } from '../../domain/inventory'
 import { buildPickList, type PickLine } from '../../domain/picklist'
 import type { BomLine, Project } from '../../domain/types'
 import { parseBom } from '../../import/bom'
 import { pickFile } from '../../platform/files'
-import { search } from '../../search'
+import { search, searchAlternatives } from '../../search'
 import { LocationSelect } from '../LocationSelect'
 import { PartThumb } from '../PartThumb'
 import {
@@ -144,8 +144,10 @@ export function ProjectPage() {
   const act = async (work: () => Promise<unknown>) => {
     try {
       await work()
+      return true
     } catch (e) {
       toast(errorText(e), 'error')
+      return false
     }
   }
 
@@ -305,9 +307,10 @@ function PickRow({
   pick: PickLine
   /** The line was matched to a part by hand. */
   linked: boolean
-  onLink: (partId: string | undefined) => void
+  onLink: (partId: string | undefined) => Promise<boolean>
 }) {
   const { inv } = useApp()
+  const [searching, setSearching] = useState(false)
   const status = STATUS[pick.status]
   const have =
     pick.counted > 0
@@ -372,8 +375,88 @@ function PickRow({
             </div>
           )}
         </div>
+      ) : pick.status === 'missing' || pick.status === 'short' ? (
+        <Button small icon="search" className="mt-2 no-print" onClick={() => setSearching(true)}>
+          Search &amp; match
+        </Button>
       ) : null}
+      {searching && (
+        <MatchPartSheet pick={pick} onClose={() => setSearching(false)} onMatch={onLink} />
+      )}
     </Card>
+  )
+}
+
+function MatchPartSheet({ pick, onClose, onMatch }: {
+  pick: PickLine
+  onClose: () => void
+  onMatch: (id: string) => Promise<boolean>
+}) {
+  const { index, inv } = useApp()
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState(20)
+  const [saving, setSaving] = useState<string>()
+  const results = useMemo(
+    () => searchAlternatives(index, inv, query, pick.part?.id),
+    [index, inv, query, pick.part?.id],
+  )
+  const select = async (id: string) => {
+    setSaving(id)
+    if (await onMatch(id)) onClose()
+    else setSaving(undefined)
+  }
+  return (
+    <Sheet title="Search &amp; match" onClose={onClose}>
+      <div className="space-y-3">
+        <p className="break-words">
+          <strong>{pick.line.mpn}</strong>
+          <span className="text-muted">
+            {' · '}{[pick.line.valueAndPackage, pick.line.refs, `need ${pick.line.qty}`].filter(Boolean).join(' · ')}
+          </span>
+        </p>
+        <Input
+          type="search"
+          autoFocus
+          aria-label="Search inventory"
+          placeholder="Part number, description, value or package"
+          value={query}
+          onChange={event => { setQuery(event.target.value); setLimit(20) }}
+        />
+        {!results.length && (
+          <p className="text-sm text-muted">
+            {query.trim() ? 'No matching parts. Try fewer search terms.' : 'No alternative parts in inventory.'}
+          </p>
+        )}
+        <ul className="divide-y divide-line">
+          {results.slice(0, limit).map(part => {
+            const stock = inv.stockByPart.get(part.id) ?? []
+            const title = partTitle(part)
+            const specs = Object.values(part.specs).filter(Boolean).slice(0, 6).join(' · ')
+            return (
+              <li key={part.id} className="flex items-start gap-2 py-3">
+                <PartThumb hash={partPhotoHash(part, stock)} alt="" />
+                <div className="min-w-0 flex-1 break-words text-sm">
+                  <p className="font-medium">{title}</p>
+                  <p className="text-muted">{partSubtitle(part)}</p>
+                  {specs && <p>{specs}</p>}
+                  {!stock.length && <p className="text-muted">No stock recorded</p>}
+                  {stock.map(bag => (
+                    <p key={bag.id} className="text-muted">
+                      {pathLabel(inv, bag.locationId)} · {formatQty(bag) || 'not counted'}
+                    </p>
+                  ))}
+                </div>
+                <Button small disabled={Boolean(saving)} busy={saving === part.id}
+                  aria-label={`Use ${title}`} onClick={() => select(part.id)}>
+                  Use it
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+        {results.length > limit && <Button small onClick={() => setLimit(limit + 20)}>Show more</Button>}
+      </div>
+    </Sheet>
   )
 }
 
