@@ -3,7 +3,7 @@ import type { Fetch } from '../sync/oauth'
 
 /** What a distributor knows about a part. */
 export interface PartInfo {
-  source: 'digikey' | 'mouser' | 'lcsc' | 'ai'
+  source: 'digikey' | 'mouser' | 'lcsc' | 'octopart' | 'ai'
   mpn: string
   /** False when the distributor only had a similar part number. */
   exact: boolean
@@ -30,6 +30,7 @@ export const LOOKUP_SOURCE_NAME: Record<PartInfo['source'], string> = {
   digikey: 'Digi-Key',
   mouser: 'Mouser',
   lcsc: 'LCSC',
+  octopart: 'Octopart',
   ai: 'AI Search',
 }
 
@@ -452,6 +453,177 @@ export async function lookupLcscLabel(
   return { info: null, errors }
 }
 
+// ---- Octopart --------------------------------------------------------------
+
+// Octopart serves the search and part pages as a React payload. A browser
+// user agent is required; the visible HTML does not include the specs.
+const OCTOPART_HEADERS = {
+  Accept: 'text/x-component',
+  'Accept-Language': 'en-US,en;q=0.9',
+  RSC: '1',
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+}
+
+interface OctopartHit {
+  description?: string
+  part?: {
+    mpn?: string
+    slug?: string
+    manufacturer?: { name?: string }
+    best_image?: { url?: string }
+    sellers?: { offers?: { sku?: string }[] }[]
+    category?: { id?: string }
+  }
+}
+
+/** Read one JSON value out of an Octopart page payload. */
+export function jsonValueAt(text: string, start: number): unknown {
+  const open = text[start]
+  if (open !== '{' && open !== '[') return undefined
+  const close = open === '{' ? '}' : ']'
+  let depth = 0
+  let quoted = false
+  let escape = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (quoted) {
+      if (escape) escape = false
+      else if (ch === '\\') escape = true
+      else if (ch === '"') quoted = false
+      continue
+    }
+    if (ch === '"') quoted = true
+    else if (ch === open) depth++
+    else if (ch === close) {
+      depth--
+      if (depth === 0) {
+        try {
+          return JSON.parse(text.slice(start, i + 1))
+        } catch {
+          return undefined
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+function jsonStringAfter(page: string, marker: string): string | undefined {
+  const at = page.indexOf(marker)
+  if (at < 0 || page[at + marker.length] !== '"') return undefined
+  const start = at + marker.length
+  let escape = false
+  for (let i = start + 1; i < page.length; i++) {
+    const ch = page[i]
+    if (escape) escape = false
+    else if (ch === '\\') escape = true
+    else if (ch === '"') {
+      try {
+        return text(JSON.parse(page.slice(start, i + 1)))
+      } catch {
+        return undefined
+      }
+    }
+  }
+  return undefined
+}
+
+function octopartSlug(slug: unknown): string | undefined {
+  if (typeof slug !== 'string') return undefined
+  if (!slug.startsWith('/part/') || slug.includes('..') || /[?#\\]/.test(slug)) return undefined
+  return /^\/part\/[A-Za-z0-9._~%+/-]+$/.test(slug) ? slug : undefined
+}
+
+function octopartCategory(page: string, id: string | undefined): string | undefined {
+  if (!id) return undefined
+  const match = page.match(new RegExp(`"id":"${id}","label":"([^"]+)"`))
+  return text(match?.[1])
+}
+
+function octopartSpecs(page: string): Record<string, string> {
+  const marker = '"specs":[{"attribute"'
+  const at = page.indexOf(marker)
+  if (at < 0) return {}
+  const rows = jsonValueAt(page, at + '"specs":'.length)
+  if (!Array.isArray(rows)) return {}
+  const specs: Record<string, string> = {}
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const spec = row as { attribute?: { name?: string }; display_value?: string }
+    const name = text(spec.attribute?.name)
+    const value = text(spec.display_value)
+    if (name && value && value !== '-') specs[name] = value
+  }
+  return specs
+}
+
+function octopartDatasheet(page: string): string | undefined {
+  const match = page.match(/https:\/\/datasheet\.octopart\.com\/[^"\\]+\.pdf/)
+  return match?.[0]
+}
+
+export function octopartHits(page: string): OctopartHit[] {
+  const at = page.indexOf('"search":{"hits"')
+  if (at < 0) return []
+  const search = jsonValueAt(page, at + '"search":'.length)
+  if (!search || typeof search !== 'object') return []
+  const results = (search as { results?: unknown }).results
+  return Array.isArray(results) ? results as OctopartHit[] : []
+}
+
+function hitMatches(hit: OctopartHit, key: string): boolean {
+  if (mpnKey(hit.part?.mpn) === key) return true
+  return hit.part?.sellers?.some((seller) =>
+    seller.offers?.some((offer) => mpnKey(offer.sku) === key),
+  ) ?? false
+}
+
+/**
+ * Octopart's public catalog, used only after the other distributors miss.
+ * Search finds the part; the part page carries the specifications. No API key.
+ */
+export class OctopartClient {
+  private readonly fetch: Fetch
+
+  constructor(fetch: Fetch) {
+    this.fetch = fetch
+  }
+
+  private async page(url: string): Promise<string> {
+    const response = await this.fetch(url, { headers: OCTOPART_HEADERS })
+    if (!response.ok) throw await failure(response, 'Octopart', false)
+    return response.text()
+  }
+
+  async lookup(mpn: string): Promise<PartInfo | null> {
+    const wanted = mpn.trim()
+    const key = mpnKey(wanted)
+    if (!key) return null
+    const hits = octopartHits(await this.page(
+      `https://octopart.com/search?q=${encodeURIComponent(wanted)}`,
+    ))
+    const exact = hits.find((hit) => hitMatches(hit, key))
+    const chosen = exact ?? hits[0]
+    const slug = octopartSlug(chosen?.part?.slug)
+    if (!chosen?.part || !slug) return null
+    const detail = await this.page(`https://octopart.com${slug}`)
+    const description = jsonStringAfter(detail, '"short_description":') ?? text(chosen.description)
+    return {
+      source: 'octopart',
+      mpn: text(chosen.part.mpn) ?? wanted,
+      exact: Boolean(exact),
+      manufacturer: text(chosen.part.manufacturer?.name),
+      description,
+      category: octopartCategory(detail, text(chosen.part.category?.id)),
+      specs: octopartSpecs(detail),
+      datasheetUrl: octopartDatasheet(detail),
+      imageUrl: absoluteUrl(chosen.part.best_image?.url)
+        ?? absoluteUrl(detail.match(/"best_image":\{"url":"([^"]+)"/)?.[1]),
+    }
+  }
+}
+
 // ---- Combined --------------------------------------------------------------
 
 export interface LookupResult {
@@ -462,7 +634,8 @@ export interface LookupResult {
 
 /**
  * Ask Digi-Key first (it returns full parametric specs), then Mouser, then
- * LCSC. LCSC needs no key. An exact part-number match wins over a similar one.
+ * LCSC, then Octopart. LCSC and Octopart need no key. Octopart is the last
+ * resort. An exact part-number match wins over a similar one.
  */
 export async function lookupPart(
   fetch: Fetch,
@@ -484,6 +657,8 @@ export async function lookupPart(
   }
   const lcsc = new LcscClient(fetch)
   attempts.push(() => lcsc.lookup(mpn))
+  const octopart = new OctopartClient(fetch)
+  attempts.push(() => octopart.lookup(mpn))
   for (const attempt of attempts) {
     try {
       const info = await attempt()

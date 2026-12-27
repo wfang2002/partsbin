@@ -131,8 +131,8 @@ export function LookupSection() {
       <Card className="space-y-3 p-4">
         <p className="text-sm text-muted">
           PartsBin looks the part number up at LCSC with no key, and at Digi-Key or Mouser
-          when you add a free API key. An exact match fills in the description, specifications
-          and datasheet link. {SECRET_HINT}
+          when you add a free API key. If those have no exact match, it searches Octopart.
+          An exact match fills in the description, specifications and datasheet link. {SECRET_HINT}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button small icon="link" onClick={() => open('https://developer.digikey.com/')}>
@@ -240,7 +240,7 @@ export function AiSection({ onConfigured }: { onConfigured?: () => void }) {
         <p className="text-sm text-muted">
           Gemini 3.5 Flash-Lite reads labels and identifies parts from selected text and close-ups.
           Use a free-tier Google AI Studio project to avoid Gemini charges. Google may use free-tier
-          inputs to improve its products. LCSC receives part numbers for specifications and photos.
+          inputs to improve its products. LCSC and Octopart receive part numbers for specifications and photos.
           {SECRET_HINT}
         </p>
         <SecretInput label="Gemini API key" value={values[KEYS.geminiApiKey]}

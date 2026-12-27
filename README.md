@@ -79,6 +79,8 @@ Fills in description, specifications and datasheet link from a part number.
 - **Digi-Key**: [developer.digikey.com](https://developer.digikey.com/) > create an organization
   and a Production app with the **Product Information V4** API. Enter the client ID and secret.
 - **Mouser**: request a **Search API** key at [mouser.com/api-search](https://www.mouser.com/api-search/).
+- **LCSC** and **Octopart**: no key. LCSC is searched with the other distributors. Octopart is
+  searched last, only when those catalogs have no exact match.
 
 ### AI (optional)
 

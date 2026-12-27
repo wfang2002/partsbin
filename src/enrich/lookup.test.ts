@@ -70,6 +70,8 @@ function distributors(options: {
   lcscSearch?: unknown
   lcscDetail?: unknown
   lcscStatus?: number
+  octopartSearch?: string
+  octopartPart?: string
 }) {
   const calls: { url: string; init?: RequestInit }[] = []
   const fetch: Fetch = async (url, init) => {
@@ -91,6 +93,12 @@ function distributors(options: {
     }
     if (url.includes('wmsc.lcsc.com/ftps/wm/product/query/list')) {
       return json({ code: 200, result: { dataList: [] } })
+    }
+    if (url.includes('octopart.com/search')) {
+      return new Response(options.octopartSearch ?? '0:{"search":{"hits":0,"results":[]}}')
+    }
+    if (url.includes('octopart.com/part/')) {
+      return new Response(options.octopartPart ?? '', { status: options.octopartPart ? 200 : 404 })
     }
     return json({}, 404)
   }
@@ -121,7 +129,7 @@ describe('lookupPart', () => {
       imageUrl: 'https://mm.digikey.com/Volume0/photos/RC0603.jpg',
     })
     // An exact Digi-Key match means the other catalogs are not asked.
-    expect(calls.some((c) => c.url.includes('mouser') || c.url.includes('lcsc'))).toBe(false)
+    expect(calls.some((c) => c.url.includes('mouser') || c.url.includes('lcsc') || c.url.includes('octopart'))).toBe(false)
     const search = calls.find((c) => c.url.includes('search/keyword'))!
     const headers = new Headers(search.init?.headers as HeadersInit)
     expect(headers.get('Authorization')).toBe('Bearer tok')
@@ -376,5 +384,54 @@ describe('lookupPart', () => {
   it('finds nothing without error when the part is unknown', async () => {
     const { fetch } = distributors({})
     expect(await lookupPart(fetch, KEYS, 'NOPE-123')).toEqual({ info: null, errors: [] })
+  })
+
+  it('searches Octopart last and fills specifications from the part page', async () => {
+    const { fetch, calls } = distributors({
+      octopartSearch: '1:{"search":{"hits":1,"results":[{"description":"Timer","part":{"mpn":"NE555P","slug":"/part/texas-instruments/NE555P","manufacturer":{"name":"Texas Instruments"},"best_image":{"url":"https://sigma.octopart.com/ne555p.png"},"sellers":[{"offers":[{"sku":"296-NE555P-ND"}]}],"category":{"id":"5411"}}}]}}',
+      octopartPart: '2:{"id":"5411","label":"Timers and Oscillators"} "short_description":"Precision timer" "best_image":{"url":"https://sigma.octopart.com/ne555p.png"} "specs":[{"attribute":{"name":"Case/Package"},"display_value":"PDIP"},{"attribute":{"name":"Frequency"},"display_value":"-"}] "url":"https://datasheet.octopart.com/NE555P-Texas-Instruments-datasheet-1.pdf"',
+    })
+    const { info, errors } = await lookupPart(fetch, {}, '296-NE555P-ND')
+    expect(errors).toEqual([])
+    expect(info).toEqual({
+      source: 'octopart',
+      exact: true,
+      mpn: 'NE555P',
+      manufacturer: 'Texas Instruments',
+      description: 'Precision timer',
+      category: 'Timers and Oscillators',
+      specs: { 'Case/Package': 'PDIP' },
+      datasheetUrl: 'https://datasheet.octopart.com/NE555P-Texas-Instruments-datasheet-1.pdf',
+      imageUrl: 'https://sigma.octopart.com/ne555p.png',
+    })
+    expect(calls.some((c) => c.url.includes('lcsc'))).toBe(true)
+    expect(calls.some((c) => c.url.includes('octopart.com/search?q=296-NE555P-ND'))).toBe(true)
+    expect(calls.some((c) => c.url === 'https://octopart.com/part/texas-instruments/NE555P')).toBe(true)
+    const search = calls.find((c) => c.url.includes('octopart.com/search'))!
+    expect(new Headers(search.init?.headers as HeadersInit).get('RSC')).toBe('1')
+  })
+
+  it('does not search Octopart when LCSC already has an exact match', async () => {
+    const { fetch, calls } = distributors({
+      lcscDetail: { code: 200, result: LCSC_DETAIL },
+      octopartSearch: '1:{"search":{"hits":1,"results":[{"part":{"mpn":"CL05B104KO5NNNC","slug":"/part/samsung/CL05B104KO5NNNC"}}]}}',
+    })
+    const { info } = await lookupPart(fetch, {}, 'C1525')
+    expect(info).toMatchObject({ source: 'lcsc', exact: true })
+    expect(calls.some((c) => c.url.includes('octopart'))).toBe(false)
+  })
+
+  it('prefers an exact Octopart match over a similar LCSC one', async () => {
+    const { fetch } = distributors({
+      lcscSearch: {
+        code: 200,
+        result: { scene: 'FULL_MATCH', exactMatchResult: [LCSC_DETAIL] },
+      },
+      lcscDetail: { code: 200, result: LCSC_DETAIL },
+      octopartSearch: '1:{"search":{"hits":1,"results":[{"part":{"mpn":"NE555P","slug":"/part/texas-instruments/NE555P","manufacturer":{"name":"Texas Instruments"}}}]}}',
+      octopartPart: '"short_description":"Precision timer" "specs":[{"attribute":{"name":"Case/Package"},"display_value":"PDIP"}]',
+    })
+    const { info } = await lookupPart(fetch, {}, 'NE555P')
+    expect(info).toMatchObject({ source: 'octopart', exact: true, mpn: 'NE555P' })
   })
 })
