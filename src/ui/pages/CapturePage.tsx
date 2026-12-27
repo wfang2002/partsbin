@@ -9,7 +9,7 @@ import { BagPhotoEditor } from '../BagPhotos'
 import { saveBagPhotos, type BagPhotos } from '../../domain/bagPhotos'
 import { KEYS, savePartImage, loadGemini, loadAi, partFieldsFromInfo } from '../../app/services'
 import { recordBag, type PartFields } from '../../domain/actions'
-import { applyReading, newInboxItem, type InboxItem } from '../../domain/inbox'
+import { applyReading, newInboxItem, nextInboxItem, type InboxItem } from '../../domain/inbox'
 import {
   findPartByMpn,
   formatQty,
@@ -312,8 +312,9 @@ export function CapturePage() {
     setCapture(null)
   }
 
-  const showNext = async (rest: InboxItem[]) => {
-    if (rest[0]) await openReview(rest[0])
+  const showNext = async (currentId: string) => {
+    const next = nextInboxItem(inbox, currentId, await store.listInbox())
+    if (next) await openReview(next)
     else closeReview()
   }
 
@@ -323,7 +324,7 @@ export function CapturePage() {
       return
     }
     await store.removeInbox(reviewId)
-    await showNext(await store.listInbox())
+    await showNext(reviewId)
   }
 
   const photograph = async () => {
@@ -462,7 +463,7 @@ export function CapturePage() {
       const title = known ? partTitle(known) : part.mpn || part.description || 'Part'
       toast(`Saved to ${where}`)
       if (reviewId) {
-        await showNext(await store.listInbox())
+        await showNext(reviewId)
         return
       }
       if (fixedPart) {

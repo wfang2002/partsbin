@@ -67,3 +67,18 @@ export function applyReading(
     state: 'ready',
   }
 }
+
+/** Follow the displayed order, skipping labels removed during review. */
+export function nextInboxItem(
+  displayed: InboxItem[],
+  currentId: string,
+  remaining: InboxItem[],
+): InboxItem | undefined {
+  const available = new Map(remaining.map(item => [item.id, item]))
+  const current = displayed.findIndex(item => item.id === currentId)
+  for (const item of displayed.slice(current + 1)) {
+    const next = available.get(item.id)
+    if (next) return next
+  }
+  return remaining[0]
+}
