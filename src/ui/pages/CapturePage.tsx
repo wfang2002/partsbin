@@ -483,6 +483,22 @@ export function CapturePage() {
   }
   const existing = capture && !fixedPart ? findPartByMpn(inv, capture.draft.mpn) : undefined
 
+  const saveButton = (
+    <Button variant="primary" icon="check" busy={saving} disabled={photoBusy || reviewGone} onClick={save}>
+      {reviewId && inbox.length > 1 ? 'Save and next' : 'Save'}
+    </Button>
+  )
+  const quantityInput = capture && (
+    <QuantityInput
+      action={reviewId ? saveButton : undefined}
+      value={capture.quantity}
+      onChange={(quantity) => {
+        reviewEdited.current = true
+        setCapture({ ...capture, quantity })
+      }}
+    />
+  )
+
   return (
     <>
       <PageHeader
@@ -564,6 +580,7 @@ export function CapturePage() {
                 onChange={setDraft}
                 mpnExtra={
                   <>
+                    {reviewId && quantityInput}
                     {capture.candidates.length > 0 ? (
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <span className="text-sm text-muted">Also on the label:</span>
@@ -603,13 +620,7 @@ export function CapturePage() {
                   </>
                 }
               />
-              <QuantityInput
-                value={capture.quantity}
-                onChange={(quantity) => {
-                  reviewEdited.current = true
-                  setCapture({ ...capture, quantity })
-                }}
-              />
+              {!reviewId && quantityInput}
               {capture.ocrText.trim() ? (
                 <details>
                   <summary className="cursor-pointer text-sm text-muted">Text read from the label</summary>
@@ -624,9 +635,7 @@ export function CapturePage() {
               <Banner tone="warn">This label was already confirmed or discarded. Go back to the list.</Banner>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" icon="check" busy={saving} disabled={photoBusy || reviewGone} onClick={save}>
-                {reviewId && inbox.length > 1 ? 'Save and next' : 'Save'}
-              </Button>
+              {!reviewId && saveButton}
               <Button variant="ghost" disabled={saving} onClick={() => reviewGone ? closeReview() : void discardReview()}>
                 {reviewGone ? 'Back to labels' : reviewId ? 'Discard this label' : 'Discard'}
               </Button>
@@ -661,7 +670,7 @@ export function CapturePage() {
 
         {inbox.length > 0 && !capture && !fixedPart ? (
           <>
-            <SectionTitle>Labels to confirm</SectionTitle>
+            <SectionTitle>Labels to confirm ({inbox.length})</SectionTitle>
             <Card>
               <ul className="divide-y divide-line">
                 {inbox.map((item) => {

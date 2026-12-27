@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useApp } from '../app/context'
 import { deleteStock, updateStock } from '../domain/actions'
 import { partTitle } from '../domain/inventory'
@@ -24,26 +24,31 @@ const APPROX: { value: QtyApprox; label: string }[] = [
 export function QuantityInput({
   value,
   onChange,
+  action,
 }: {
+  action?: ReactNode
   value: Quantity
   onChange: (value: Quantity) => void
 }) {
   return (
     <Field label="Quantity" hint="Leave empty if you do not want to count.">
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          step={1}
-          aria-label="Exact quantity"
-          value={value.qty ?? ''}
-          onChange={(e) => {
-            const n = e.target.value === '' ? undefined : Math.max(0, Math.floor(Number(e.target.value)))
-            onChange(n === undefined || Number.isNaN(n) ? {} : { qty: n })
-          }}
-          className="w-28"
-        />
+        <div className={action ? 'flex w-full items-center gap-2' : 'contents'}>
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            step={1}
+            aria-label="Exact quantity"
+            value={value.qty ?? ''}
+            onChange={(e) => {
+              const n = e.target.value === '' ? undefined : Math.max(0, Math.floor(Number(e.target.value)))
+              onChange(n === undefined || Number.isNaN(n) ? {} : { qty: n })
+            }}
+            className={action ? 'min-w-0 max-w-28 flex-1' : 'w-28'}
+          />
+          {action}
+        </div>
         <span className="text-sm text-muted">or</span>
         {APPROX.map((option) => (
           <Chip
