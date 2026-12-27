@@ -105,25 +105,29 @@ export class Store {
     await db.transaction(
       'rw',
       [...DATA_TABLES.map((table) => db.rows(table)), db.ops, db.meta],
-      async () => {
-        const cache = new Map<string, Row | undefined>()
-        let last = ''
-        for (const change of changes) {
-          last = this.hlc.tick()
-          const fields = toOpFields(change.fields as Record<string, unknown>)
-          const key = `${change.table}:${change.id}`
-          const existing = cache.has(key)
-            ? cache.get(key)
-            : await db.rows(change.table).get(change.id)
-          const { row } = applyFields(existing, change.id, fields, last)
-          cache.set(key, row)
-          await db.rows(change.table).put(row)
-          await db.ops.add({ t: change.table, id: change.id, h: last, f: fields })
-        }
-        await db.meta.put({ key: 'hlc', value: last })
-      },
+      () => this.applyChanges(changes),
     )
     for (const listener of this.listeners) listener()
+  }
+
+  /** Called inside an existing write transaction. Notify listeners only after commit. */
+  private async applyChanges(changes: Change[]) {
+    const { db } = this
+    const cache = new Map<string, Row | undefined>()
+    let last = ''
+    for (const change of changes) {
+      last = this.hlc.tick()
+      const fields = toOpFields(change.fields as Record<string, unknown>)
+      const key = `${change.table}:${change.id}`
+      const existing = cache.has(key)
+        ? cache.get(key)
+        : await db.rows(change.table).get(change.id)
+      const { row } = applyFields(existing, change.id, fields, last)
+      cache.set(key, row)
+      await db.rows(change.table).put(row)
+      await db.ops.add({ t: change.table, id: change.id, h: last, f: fields })
+    }
+    await db.meta.put({ key: 'hlc', value: last })
   }
 
   // ---- Merging remote data ------------------------------------------------
@@ -268,16 +272,22 @@ export class Store {
     await this.put('inbox', item.id, item)
   }
 
-  /** Commit the new inventory rows and consume this label together. */
-  async confirmInbox(id: string, changes: Change[]) {
-    await this.db.transaction('rw', this.db.tables, async () => {
-      const item = await this.getInbox(id)
-      if (!item) throw new Error('This label has already been confirmed or discarded.')
-      const stock = changes.find(change => change.table === 'stock')
-      if (!stock) throw new Error('A confirmed label needs a bag.')
-      stock.fields = { ...stock.fields, labelPhotoBlob: item.photoHash }
-      await this.write([...changes, { table: 'inbox', id, fields: { deleted: true } }])
-    })
+  /** Prepare and consume a label in one transaction. Preparation may only read this database. */
+  async confirmInbox<T>(id: string, prepare: () => Promise<{ changes?: Change[]; result: T }>): Promise<T> {
+    const { db } = this
+    const plan = await db.transaction('rw',
+      [db.inbox, db.parts, db.stock, db.locations, db.orders, db.ops, db.meta], async () => {
+        const [item, plan] = await Promise.all([db.inbox.get(id), prepare()])
+        if (!item || item.deleted) throw new Error('This label has already been confirmed or discarded.')
+        if (!plan.changes) return plan
+        const stock = plan.changes.find(change => change.table === 'stock')
+        if (!stock) throw new Error('A confirmed label needs a bag.')
+        stock.fields = { ...stock.fields, labelPhotoBlob: item.photoHash }
+        await this.applyChanges([...plan.changes, { table: 'inbox', id, fields: { deleted: true } }])
+        return plan
+      })
+    if (plan.changes) for (const listener of this.listeners) listener()
+    return plan.result
   }
 
   async removeInbox(id: string): Promise<void> {

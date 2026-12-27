@@ -165,6 +165,13 @@ export async function recordBag(
   inv: Inventory,
   bag: NewBag,
 ): Promise<{ partId: string; stockId: string; isNewPart: boolean }> {
+  if (bag.inboxId) return store.confirmInbox(bag.inboxId, async () => planBag(inv, bag))
+  const { changes, result } = planBag(inv, bag)
+  await store.write(changes)
+  return result
+}
+
+export function planBag(inv: Inventory, bag: NewBag) {
   const existing = bag.partId
     ? inv.partById.get(bag.partId)
     : findPartByMpn(inv, bag.part.mpn)
@@ -207,9 +214,7 @@ export async function recordBag(
       lastSeenAt: Date.now(),
     },
   })
-  if (bag.inboxId) await store.confirmInbox(bag.inboxId, changes)
-  else await store.write(changes)
-  return { partId, stockId, isNewPart: !existing }
+  return { changes, result: { partId, stockId, isNewPart: !existing } }
 }
 
 /** Fields of `incoming` that the existing part does not have yet. */

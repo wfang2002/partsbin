@@ -2,7 +2,7 @@ import { taskQueue, timedRead } from '../util/tasks'
 import { GeminiClient } from '../ai/gemini'
 import { readLabelWithAi } from '../ai/label'
 import type { Store } from '../db/store'
-import { recordBag } from '../domain/actions'
+import { planBag } from '../domain/actions'
 import type { ParsedLabel } from '../scan/types'
 import { applyReading, type InboxItem } from '../domain/inbox'
 import { buildInventory, findPartByMpn } from '../domain/inventory'
@@ -15,9 +15,23 @@ type Decision =
   | { saved: true; partId: string; title: string }
   | { saved: false; label?: ParsedLabel; warning?: string }
 
+// Retry only database operations, outside the aborted transaction. Never replay AI requests.
+const interrupted = /TransactionInactiveError|PrematureCommitError|without an in-progress transaction/i
+
+async function retryTransaction<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation()
+    } catch (error) {
+      if (attempt >= 2 || !interrupted.test(String(error))) throw error
+      await new Promise(resolve => setTimeout(resolve, 100 * 2 ** attempt))
+    }
+  }
+}
+
 /** Only the vision response can supply the count. Distributor matches may also be SKU or prefix hits. */
 async function checkLabel(store: Store, item: InboxItem, jpeg: Uint8Array): Promise<Decision> {
-  if (!await store.getMeta<boolean>(KEYS.autoConfirmParts)) return { saved: false }
+  if (!await retryTransaction(() => store.getMeta<boolean>(KEYS.autoConfirmParts))) return { saved: false }
   const ai = await timedRead(loadGemini().then(client => client ?? loadAi(store)), 10_000, 'AI settings')
   if (!ai) return { saved: false, warning: 'Configure an AI provider to confirm labels automatically.' }
   // Gemini times each attempt separately, excluding queue waits and backoff.
@@ -44,21 +58,34 @@ async function checkLabel(store: Store, item: InboxItem, jpeg: Uint8Array): Prom
   }
   // Serialize the inventory check and write so concurrent photos of one part share a part ID.
   const { db } = store
-  return db.transaction('rw', db.tables, async (): Promise<Decision> => {
-    if (!await store.getMeta<boolean>(KEYS.autoConfirmParts)) return { saved: false, label }
-    const location = await db.locations.get(item.locationId)
-    if (!location || location.deleted) return { saved: false, label, warning: 'Choose a location for this bag.' }
-    const parts = await db.parts.filter(row => !row.deleted).toArray()
-    const inv = buildInventory([location], parts, [], [])
-    const known = findPartByMpn(inv, mpn)
-    if (known && !sameNumber(known.mpn ?? '', mpn)) {
-      return { saved: false, label, warning: 'Check the similar part number already in inventory.' }
-    }
-    const saved = await recordBag(store, inv, {
-      inboxId: item.id, locationId: item.locationId, part, qty,
-    })
-    return { saved: true, partId: saved.partId, title: info.mpn }
-  })
+  try {
+    return await retryTransaction(() => store.confirmInbox<Decision>(item.id, async () => {
+      const [setting, location, parts] = await Promise.all([
+        db.meta.get(KEYS.autoConfirmParts),
+        db.locations.get(item.locationId),
+        db.parts.toArray(),
+      ])
+      if (!setting?.value) return { result: { saved: false, label } }
+      if (!location || location.deleted) {
+        return { result: { saved: false, label, warning: 'Choose a location for this bag.' } }
+      }
+      const inv = buildInventory([location], parts.filter(row => !row.deleted), [], [])
+      const known = findPartByMpn(inv, mpn)
+      if (known && !sameNumber(known.mpn ?? '', mpn)) {
+        return { result: { saved: false, label, warning: 'Check the similar part number already in inventory.' } }
+      }
+      const { changes, result } = planBag(inv, {
+        inboxId: item.id, locationId: item.locationId, part, qty,
+      })
+      return { changes, result: { saved: true, partId: result.partId, title: info.mpn } }
+    }))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const warning = interrupted.test(String(error))
+      ? 'The database was interrupted. Check the recognized details and save this bag manually.'
+      : `Could not save this bag automatically. ${message}`
+    return { saved: false, label, warning }
+  }
 }
 
 /** Leave the original photo and a reviewable reading on any unsuccessful check. */
@@ -71,7 +98,7 @@ export async function autoConfirmLabel(store: Store, item: InboxItem, jpeg: Uint
     result = { saved: false, warning: `Automatic confirmation failed: ${message}` }
   }
   if (result.saved) return result
-  if (!await store.getInbox(item.id)) return
+  if (!await retryTransaction(() => store.getInbox(item.id))) return
 
   const { label, warning } = result
   const candidates = [...item.mpnCandidates, ...(item.mpn ? [item.mpn] : [])]
@@ -84,9 +111,9 @@ export async function autoConfirmLabel(store: Store, item: InboxItem, jpeg: Uint
       mpnCandidates: [...new Set([...label.mpnCandidates, ...candidates])],
     },
   }) : item
-  await store.saveInbox({
+  await retryTransaction(() => store.saveInbox({
     ...pending,
     state: 'ready',
     warnings: warning ? [...pending.warnings, warning] : pending.warnings,
-  })
+  }))
 }

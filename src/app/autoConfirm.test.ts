@@ -136,3 +136,30 @@ it('leaves a timed-out photo for review and ignores a late AI response', async (
     vi.useRealTimers()
   }
 })
+
+const interrupted = 'UnknownError: Attempt to get a record from database without an in-progress transaction'
+
+it('retries a lost transaction after the part write without repeating AI or creating duplicate stock', async () => {
+  let attempts = 0
+  store.db.stock.hook('creating', () => {
+    if (++attempts === 1) throw new Error(interrupted)
+  })
+  const saved = await autoConfirmLabel(store, item, jpeg)
+  expect(attempts).toBe(2)
+  expect(saved?.partId).toBe('a')
+  expect(completeJson).toHaveBeenCalledOnce()
+  expect(lookupOnline).toHaveBeenCalledOnce()
+  expect(await store.db.parts.count()).toBe(1)
+  expect(await store.db.stock.count()).toBe(1)
+  expect(await store.db.ops.filter(op => op.t === 'parts').count()).toBe(1)
+  expect(await store.listInbox()).toEqual([])
+})
+
+it('preserves the AI reading for manual review after persistent transaction failures', async () => {
+  store.db.stock.hook('creating', () => { throw new Error(interrupted) })
+  await autoConfirmLabel(store, item, jpeg)
+  expect(await store.db.parts.count()).toBe(0)
+  expect(await store.db.stock.count()).toBe(0)
+  expect(await store.getInbox('a')).toMatchObject({ state: 'ready', mpn: 'abc-123', qty: 10 })
+  expect(completeJson).toHaveBeenCalledOnce()
+})
