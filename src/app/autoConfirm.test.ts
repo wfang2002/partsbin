@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Store } from '../db/store'
 import { newInboxItem } from '../domain/inbox'
-import { autoConfirmLabel } from './autoConfirm'
+import { autoConfirmLabel, canResumeAutoConfirm, resumeAutoConfirm } from './autoConfirm'
 import { KEYS, loadAi, loadGemini, lookupOnline } from './services'
 
 vi.mock('./services', async importOriginal => ({
@@ -162,4 +162,50 @@ it('preserves the AI reading for manual review after persistent transaction fail
   expect(await store.db.stock.count()).toBe(0)
   expect(await store.getInbox('a')).toMatchObject({ state: 'ready', mpn: 'abc-123', qty: 10 })
   expect(completeJson).toHaveBeenCalledOnce()
+})
+
+it('resumes an interrupted label from the saved photo and skips it after success', async () => {
+  const photoHash = await store.putBlob(jpeg)
+  const photo = { ...item, photoHash }
+  await store.saveInbox(photo)
+  completeJson.mockRejectedValueOnce(new Error('Offline'))
+  await autoConfirmLabel(store, photo, jpeg)
+  const pending = await store.getInbox(item.id)
+  expect(pending?.autoConfirmPending).toBe(true)
+  expect(await resumeAutoConfirm(store, item.id)).toMatchObject({ saved: true })
+  expect(completeJson).toHaveBeenLastCalledWith(expect.objectContaining({ imageJpeg: jpeg }))
+  await resumeAutoConfirm(store, item.id)
+  expect(completeJson).toHaveBeenCalledTimes(2)
+  expect(await store.db.stock.count()).toBe(1)
+  expect(await store.listInbox()).toEqual([])
+})
+
+it('recognizes older database failures and clears the retry after a manual review decision', async () => {
+  const photoHash = await store.putBlob(jpeg)
+  const old = { ...item, photoHash, state: 'ready' as const, warnings: ['Automatic confirmation failed: ' + interrupted] }
+  expect(canResumeAutoConfirm(old)).toBe(true)
+  await store.saveInbox(old)
+  completeJson.mockResolvedValue({ mpn: info.mpn, quantity: 101 })
+  await resumeAutoConfirm(store, item.id)
+  const pending = await store.getInbox(item.id)
+  expect(pending).toMatchObject({ autoConfirmPending: false, qty: 101, warnings: [expect.stringContaining('quantity')] })
+  await resumeAutoConfirm(store, item.id)
+  expect(completeJson).toHaveBeenCalledOnce()
+})
+
+it('skips active jobs, manual labels and completed mismatches', async () => {
+  expect(canResumeAutoConfirm({ ...item, autoConfirmPending: true })).toBe(false)
+  const manual = { ...item, state: 'ready' as const }
+  expect(canResumeAutoConfirm(manual)).toBe(false)
+  expect(canResumeAutoConfirm({ ...manual, warnings: ['No exact distributor match for the AI part number.'] })).toBe(false)
+  await store.saveInbox(manual)
+  await resumeAutoConfirm(store, item.id)
+  expect(loadGemini).not.toHaveBeenCalled()
+})
+
+it('keeps a missing photo eligible for retry without calling AI', async () => {
+  await store.saveInbox({ ...item, state: 'ready', autoConfirmPending: true })
+  await expect(resumeAutoConfirm(store, item.id)).rejects.toThrow('Sync')
+  expect(await store.getInbox(item.id)).toMatchObject({ autoConfirmPending: true })
+  expect(completeJson).not.toHaveBeenCalled()
 })

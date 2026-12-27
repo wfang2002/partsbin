@@ -7,6 +7,7 @@ it('tracks overlapping photos and retains totals between shots until the batch d
   labelJobs.finish('a')
   labelJobs.start('b', false)
   labelJobs.start('c', true)
+  expect(labelJobs.start('c', true)).toBe(false)
   expect(labelJobs.isAuto('b')).toBe(false)
   expect(labelJobs.isAuto('c')).toBe(true)
   expect(labelJobs.snapshot()).toEqual({ done: 1, total: 3 })

@@ -19,6 +19,8 @@ export interface InboxItem {
   qty?: number
   /** LCSC C-code, when the label is from LCSC. */
   distributorPn?: string
+  /** True until an automatic check completes or reaches a manual review decision. */
+  autoConfirmPending?: boolean
   /** Reading while the label is being recognized. */
   state: 'reading' | 'ready'
 }

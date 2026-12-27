@@ -20,9 +20,11 @@ export const labelJobs = {
     publish()
   },
   start(id: string, auto: boolean) {
+    if (jobs.has(id)) return false
     jobs.set(id, auto ? 'auto' : 'scan')
     total++
     publish()
+    return true
   },
   finish(id: string) {
     jobs.delete(id)
@@ -48,4 +50,10 @@ export function readingStatus(item: Pick<InboxItem, 'id' | 'state'> | undefined)
 
 export function useReadingStatus(item: InboxItem | undefined) {
   return useSyncExternalStore(subscribe, () => readingStatus(item))
+}
+
+export function usePendingLabels(items: InboxItem[]) {
+  // A resumed label stays durable and reviewable after a crash. Hide it only while active.
+  useLabelProgress()
+  return items.filter(item => !labelJobs.isAuto(item.id))
 }

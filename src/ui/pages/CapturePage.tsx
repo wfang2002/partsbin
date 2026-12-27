@@ -3,9 +3,9 @@ import { OrderDetails } from '../OrderDetails'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { labelJobs, readingStatus, useReadingStatus } from '../../app/labelJobs'
+import { labelJobs, readingStatus, usePendingLabels, useReadingStatus } from '../../app/labelJobs'
 import { LabelProgress } from '../LabelProgress'
-import { autoConfirmLabel } from '../../app/autoConfirm'
+import { autoConfirmLabel, canResumeAutoConfirm, resumeAutoConfirm } from '../../app/autoConfirm'
 import { readLabelWithAi } from '../../ai/label'
 import { useApp, useSetting } from '../../app/context'
 import { BagPhotoEditor } from '../BagPhotos'
@@ -113,8 +113,6 @@ function newCapture(): Capture {
   return { id: newId(), draft: EMPTY_DRAFT, quantity: {}, candidates: [], warnings: [], ocrText: '', usedAi: false }
 }
 
-const needsReview = (item: InboxItem) => item.state !== 'reading' || !labelJobs.isAuto(item.id)
-
 export function CapturePage() {
   const { inv, store, sync } = useApp()
   const navigate = useNavigate()
@@ -137,7 +135,9 @@ export function CapturePage() {
   const [fixedQuantity, setFixedQuantity] = useState<Quantity>({})
   const [reading, setReading] = useState(false)
   const [shooting, setShooting] = useState(false)
-  const inbox = useLiveQuery(async () => (await store.listInbox()).filter(needsReview), [store]) ?? []
+  const inbox = usePendingLabels(useLiveQuery(() => store.listInbox(), [store]) ?? [])
+  const interrupted = autoConfirm ? inbox.filter(canResumeAutoConfirm) : []
+  const [resuming, setResuming] = useState(false)
   /** Waiting label currently open for confirmation. */
   const [reviewId, setReviewId] = useState<string | null>(null)
   const reviewIdRef = useRef<string | null>(null)
@@ -245,6 +245,33 @@ export function CapturePage() {
     if (activeLabel?.state === 'ready' && capture?.awaitingReading) readingArrived(activeLabel)
   }, [activeLabel, capture?.awaitingReading])
 
+  const showAdded = (item: InboxItem, saved: { partId: string; title: string }) => {
+    const where = pathLabel(inv, item.locationId)
+    const entry = { partId: saved.partId, title: saved.title, where }
+    setSession(current => [entry, ...current])
+    toast(`Added ${entry.title} to ${where}`)
+  }
+
+  const resumeInterrupted = async () => {
+    setResuming(true)
+    try {
+      await Promise.all(interrupted.map(async item => {
+        if (!labelJobs.start(item.id, true)) return
+        try {
+          const saved = await resumeAutoConfirm(store, item.id)
+          if (saved) showAdded(item, saved)
+        } catch (error) {
+          toast(errorText(error), 'error')
+        } finally {
+          labelJobs.finish(item.id)
+        }
+      }))
+    } finally {
+      setResuming(false)
+      sync.schedule(0)
+    }
+  }
+
   const finishReading = async (item: InboxItem, image: LabelImage, jpeg: Uint8Array) => {
     try {
       let next: InboxItem
@@ -261,12 +288,7 @@ export function CapturePage() {
       // Preserve the local reading if the app closes while online checks are queued.
       await store.saveInbox({ ...next, state: 'reading' })
       const saved = await autoConfirmLabel(store, next, jpeg)
-      if (saved) {
-        const where = pathLabel(inv, item.locationId)
-        const entry = { partId: saved.partId, title: saved.title, where }
-        setSession(current => [entry, ...current])
-        toast(`Added ${entry.title} to ${where}`)
-      }
+      if (saved) showAdded(item, saved)
     } finally {
       labelJobs.finish(item.id)
       if (autoConfirm) sync.schedule(0)
@@ -277,6 +299,7 @@ export function CapturePage() {
     const photoJpeg = await toJpeg(image.blob, INBOX_PHOTO_MAX)
     const photoHash = await store.putBlob(photoJpeg)
     const item = newInboxItem(newId(), placeId, photoHash)
+    item.autoConfirmPending = autoConfirm
     labelJobs.start(item.id, autoConfirm)
     try {
       await store.saveInbox(item)
@@ -354,7 +377,7 @@ export function CapturePage() {
   }
 
   const showNext = async (currentId: string) => {
-    const next = nextInboxItem(inbox, currentId, (await store.listInbox()).filter(needsReview))
+    const next = nextInboxItem(inbox, currentId, (await store.listInbox()).filter(item => !labelJobs.isAuto(item.id)))
     if (next) await openReview(next)
     else closeReview()
   }
@@ -735,7 +758,14 @@ export function CapturePage() {
         {!capture && !fixedPart && <LabelProgress />}
         {inbox.length > 0 && !capture && !fixedPart ? (
           <>
-            <SectionTitle>Labels to confirm ({inbox.length})</SectionTitle>
+            <div className="flex items-baseline justify-between gap-2">
+              <SectionTitle>Labels to confirm ({inbox.length})</SectionTitle>
+              {interrupted.length > 0 && (
+                <Button small busy={resuming} onClick={resumeInterrupted}>
+                  Resume auto confirm
+                </Button>
+              )}
+            </div>
             <Card>
               <ul className="divide-y divide-line">
                 {inbox.map((item) => {
