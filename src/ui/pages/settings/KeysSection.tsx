@@ -190,6 +190,7 @@ export function AiSection({ onConfigured }: { onConfigured?: () => void }) {
   const { values, set, save, loaded } = useSecrets(AI_KEYS)
   const [savedModel] = useSetting(KEYS.aiModel, '')
   const [savedBaseUrl] = useSetting(KEYS.aiBaseUrl, '')
+  const [autoConfirm, setAutoConfirm] = useSetting(KEYS.autoConfirmParts, false)
   const [auto, setAuto] = useSetting(KEYS.aiAuto, false)
   const [model, setModel] = useState<string>()
   const [baseUrl, setBaseUrl] = useState<string>()
@@ -309,6 +310,20 @@ export function AiSection({ onConfigured }: { onConfigured?: () => void }) {
           />
           <span>Read a label with AI automatically when the part number is unclear</span>
         </label>
+        <label className="flex min-h-11 items-center gap-3">
+          <input
+            type="checkbox"
+            className="size-5 accent-accent"
+            checked={autoConfirm}
+            onChange={(e) => void setAutoConfirm(e.target.checked)}
+          />
+          <span>Auto confirm parts</span>
+        </label>
+        <p className="text-sm text-muted">
+          Send each new label photo to your AI provider and look up the part number with distributors.
+          Save the bag automatically only for an exact match and an AI count of 1–100 pieces.
+          Other labels stay in Labels to confirm.
+        </p>
         <Button variant="primary" onClick={saveAll}
           disabled={!loaded || Boolean(onConfigured && !values[KEYS.geminiApiKey]?.trim() && (!apiKey.trim() || !modelValue.trim()))}>
           Save AI settings

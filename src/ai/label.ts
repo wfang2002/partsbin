@@ -39,7 +39,7 @@ export function labelFromAiAnswer(answer: unknown): ParsedLabel {
       .filter((c): c is string => Boolean(c) && c !== label.mpn)
       .slice(0, 6)
   }
-  // The user still confirms every field; "high" only means "worth a lookup".
+  // High confidence alone does not verify a distributor match.
   label.confidence = label.mpn ? 'high' : 'low'
   return label
 }

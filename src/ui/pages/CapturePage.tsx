@@ -3,6 +3,7 @@ import { OrderDetails } from '../OrderDetails'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
+import { autoConfirmLabel } from '../../app/autoConfirm'
 import { readLabelWithAi } from '../../ai/label'
 import { useApp, useSetting } from '../../app/context'
 import { BagPhotoEditor } from '../BagPhotos'
@@ -110,6 +111,11 @@ function newCapture(): Capture {
   return { id: newId(), draft: EMPTY_DRAFT, quantity: {}, candidates: [], warnings: [], ocrText: '', usedAi: false }
 }
 
+// Keep photos recoverable in the inbox during network calls, even across navigation.
+// After an app restart, interrupted checks are available for manual review.
+const checking = new Set<string>()
+const needsReview = (item: InboxItem) => item.state !== 'reading' || !checking.has(item.id)
+
 export function CapturePage() {
   const { inv, store, sync } = useApp()
   const navigate = useNavigate()
@@ -122,6 +128,7 @@ export function CapturePage() {
   const candidateLocation = chosenLocation ?? lastLocation
   const locationId = candidateLocation && inv.locById.has(candidateLocation) ? candidateLocation : null
 
+  const [autoConfirm] = useSetting(KEYS.autoConfirmParts, false)
   const [aiAuto] = useSetting(KEYS.aiAuto, false)
   const [capture, setCapture] = useState<Capture | null>(null)
   /** Quantity when adding a bag of a part that is already known. */
@@ -131,7 +138,12 @@ export function CapturePage() {
   const [fixedQuantity, setFixedQuantity] = useState<Quantity>({})
   const [reading, setReading] = useState(false)
   const [shooting, setShooting] = useState(false)
-  const inbox = useLiveQuery(() => store.listInbox(), [store]) ?? []
+  const queue = useLiveQuery(async () => {
+    const items = await store.listInbox()
+    const pending = items.filter(needsReview)
+    return { pending, checking: items.length - pending.length }
+  }, [store])
+  const inbox = queue?.pending ?? []
   /** Waiting label currently open for confirmation. */
   const [reviewId, setReviewId] = useState<string | null>(null)
   const reviewIdRef = useRef<string | null>(null)
@@ -229,31 +241,46 @@ export function CapturePage() {
     if (activeLabel?.state === 'ready' && capture?.awaitingReading) readingArrived(activeLabel)
   }, [activeLabel, capture?.awaitingReading])
 
-  const finishReading = async (id: string, image: LabelImage) => {
+  const finishReading = async (item: InboxItem, image: LabelImage, jpeg: Uint8Array) => {
     try {
-      const result = await readLabel(image)
-      const current = await store.getInbox(id)
-      if (!current) return
-      const next = applyReading(current, result)
-      await store.saveInbox(next)
-    } catch (e) {
-      const current = await store.getInbox(id)
-      if (!current) return
-      const next = {
-        ...current,
-        state: 'ready' as const,
-        warnings: [...current.warnings, errorText(e)],
+      let next: InboxItem
+      try {
+        next = applyReading(item, await readLabel(image))
+      } catch (e) {
+        next = { ...item, state: 'ready', warnings: [errorText(e)] }
       }
-      await store.saveInbox(next)
+      if (!await store.getInbox(item.id)) return
+      if (!autoConfirm) {
+        await store.saveInbox(next)
+        return
+      }
+      const saved = await autoConfirmLabel(store, next, jpeg)
+      if (saved) {
+        const where = pathLabel(inv, item.locationId)
+        const entry = { partId: saved.partId, title: saved.title, where }
+        setSession(current => [entry, ...current])
+        toast(`Added ${entry.title} to ${where}`)
+      }
+    } finally {
+      checking.delete(item.id)
+      if (autoConfirm) sync.schedule(0)
     }
   }
 
-  const enqueue = async (image: LabelImage, placeId: string) => {
+  const enqueue = async (image: LabelImage, placeId: string, background = true) => {
     const photoJpeg = await toJpeg(image.blob, INBOX_PHOTO_MAX)
     const photoHash = await store.putBlob(photoJpeg)
     const item = newInboxItem(newId(), placeId, photoHash)
-    await store.saveInbox(item)
-    void finishReading(item.id, image)
+    if (autoConfirm) checking.add(item.id)
+    try {
+      await store.saveInbox(item)
+    } catch (e) {
+      checking.delete(item.id)
+      throw e
+    }
+    const task = finishReading(item, image, photoJpeg)
+    if (background) void task.catch(e => toast(errorText(e), 'error'))
+    else await task
   }
 
   const photographBox = async () => {
@@ -272,11 +299,13 @@ export function CapturePage() {
       }
       if (added > 0) {
         sync.schedule(0)
-        toast(
-          added === 1
+        if (autoConfirm) {
+          toast('Photos saved. Labels that need review will appear below.')
+        } else {
+          toast(added === 1
             ? 'Saved 1 label. Confirm it when you are ready.'
-            : `Saved ${added} labels. Confirm them when you are ready.`,
-        )
+            : `Saved ${added} labels. Confirm them when you are ready.`)
+        }
       }
     } catch (e) {
       toast(errorText(e), 'error')
@@ -313,7 +342,7 @@ export function CapturePage() {
   }
 
   const showNext = async (currentId: string) => {
-    const next = nextInboxItem(inbox, currentId, await store.listInbox())
+    const next = nextInboxItem(inbox, currentId, (await store.listInbox()).filter(needsReview))
     if (next) await openReview(next)
     else closeReview()
   }
@@ -332,6 +361,10 @@ export function CapturePage() {
       const image = await scanner.capturePhoto()
       if (!image) return
       setReading(true)
+      if (autoConfirm) {
+        await enqueue(image, locationId ?? '', false)
+        return
+      }
       const [result, aiJpeg, photoJpeg] = await Promise.all([
         readLabel(image),
         toJpeg(image.blob),
@@ -671,7 +704,9 @@ export function CapturePage() {
               Photograph a box
             </Button>
             <p className="text-sm text-muted sm:col-span-3">
-              Photograph each label here, then confirm on this device or another device synced to the same library.
+              {autoConfirm
+                ? 'AI checks each label and saves exact matches with counts of 1–100. Review the rest below.'
+                : 'Photograph each label here, then confirm on this device or another device synced to the same library.'}
             </p>
             <Button icon="camera" onClick={photograph} className="min-h-16">
               Photograph label
@@ -685,6 +720,11 @@ export function CapturePage() {
           </div>
         )}
 
+        {queue?.checking && !reading && !capture && !fixedPart ? (
+          <Card className="flex items-center gap-3 p-4">
+            <Spinner /> Checking labels ({queue.checking})
+          </Card>
+        ) : null}
         {inbox.length > 0 && !capture && !fixedPart ? (
           <>
             <SectionTitle>Labels to confirm ({inbox.length})</SectionTitle>

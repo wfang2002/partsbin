@@ -82,8 +82,15 @@ Fills in description, specifications and datasheet link from a part number.
 
 ### AI (optional)
 
-Enter an OpenAI API key, press "Load model list" and choose a model that accepts images. It is
-used only for "Read with AI" on a label photo and "Ask AI" in search.
+In **Settings → AI providers**, enter a Gemini key or configure OpenAI with an API key
+and a model that accepts images. Label reading uses Gemini when configured and OpenAI otherwise.
+
+**Auto confirm parts** is off by default on each device. When enabled, **Photograph label**
+and **Photograph a box** send each new label photo and its OCR text to the AI provider,
+then look up the AI-read part number with distributors. PartsBin saves a bag in the selected
+location when the full manufacturer part number matches and AI reads a whole count from
+1 through 100. Matching ignores case and surrounding whitespace but preserves punctuation.
+Labels with missing locations, failed checks, or unavailable services stay in **Labels to confirm**.
 
 ## How the data is stored
 

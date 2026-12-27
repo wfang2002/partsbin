@@ -23,6 +23,7 @@ export const KEYS = {
   aiModel: 'ai.model',
   aiBaseUrl: 'ai.baseUrl',
   aiAuto: 'ai.auto',
+  autoConfirmParts: 'ai.autoConfirmParts',
 } as const
 
 export async function loadLookupKeys(): Promise<LookupKeys> {
