@@ -351,10 +351,11 @@ function PickRow({
             ))}
           </div>
         </div>
-      ) : pick.suggestion ? (
+      ) : null}
+      {pick.suggestion ? (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
           <span>
-            Similar part you have:{' '}
+            {pick.comparison ? 'Compare' : 'Similar part'}{' '}
             <Link to={`/part/${pick.suggestion.id}`} className="text-accent">
               {partTitle(pick.suggestion)}
             </Link>
@@ -362,6 +363,14 @@ function PickRow({
           <Button small onClick={() => onLink(pick.suggestion?.id)}>
             Use it
           </Button>
+          {pick.comparison && (
+            <div className="w-full text-muted">
+              <p>{pick.comparison.details}</p>
+              {pick.comparison.checks.length > 0 && (
+                <p className="font-medium text-ink">Check before use — {pick.comparison.checks.join(' · ')}</p>
+              )}
+            </div>
+          )}
         </div>
       ) : null}
     </Card>

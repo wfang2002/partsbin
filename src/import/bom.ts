@@ -1,9 +1,26 @@
 import type { BomLine } from '../domain/types'
 import { findColumns, parseCount, parseCsv } from './csv'
 
-type BomField = 'refs' | 'qty' | 'value' | 'footprint' | 'mpn' | 'dnp' | 'supplierPn' | 'comment' | 'name' | 'populate'
+const extras = {
+  resistance: ['resistance', 'resistanceohms', 'resistanceohm'],
+  capacitance: ['capacitance'],
+  inductance: ['inductance'],
+  microfarads: ['capacitanceuf', 'capacitanceμf'],
+  nanofarads: ['capacitancenf'],
+  microhenries: ['inductanceuh', 'inductanceμh'],
+  milliamps: ['currentma', 'ratedcurrentma', 'currentratingma'],
+  milliwatts: ['powermw', 'powerratingmw'],
+  voltage: ['voltage', 'ratedvoltage', 'voltagerating', 'voltagev'],
+  current: ['current', 'ratedcurrent', 'currentrating', 'currenta'],
+  saturation: ['saturationcurrent', 'isat'],
+  tolerance: ['tolerance'],
+  power: ['power', 'powerrating', 'ratedpower', 'powerw'],
+  dielectric: ['dielectric', 'temperaturecoefficient'],
+}
+type BomField = keyof typeof extras | 'refs' | 'qty' | 'value' | 'footprint' | 'mpn' | 'dnp' | 'supplierPn' | 'comment' | 'name' | 'populate'
 
 const ALIASES: Record<BomField, string[]> = {
+  ...extras,
   mpn: [
     'mpn',
     'manufacturerpartnumber',
@@ -40,7 +57,7 @@ const ALIASES: Record<BomField, string[]> = {
   comment: ['comment', '注释'],
   name: ['name', '名称', '器件名称', 'device'],
   populate: ['populate', 'addbom', 'addintobom', 'addtobom', 'includeinbom', '加入bom'],
-  footprint: ['footprint', 'package', '封装'],
+  footprint: ['footprint', 'package', 'size', '封装'],
   dnp: ['dnp', 'dni', 'donotpopulate', 'donotinstall', '不贴装'],
 }
 
@@ -51,6 +68,7 @@ function shortFootprint(footprint: string): string {
   const name = footprint.includes(':')
     ? footprint.slice(footprint.indexOf(':') + 1)
     : footprint
+  if (/^0603\s*metric$/i.test(name)) return '0201'
   return SIZE_RE.exec(name)?.[1] ?? name
 }
 
@@ -62,7 +80,7 @@ function shortFootprint(footprint: string): string {
 export function parseBom(csv: string): BomLine[] {
   const rows = parseCsv(csv)
   const found = findColumns<BomField>(rows, ALIASES, [
-    ['value', 'comment', 'name', 'mpn', 'supplierPn'], ['refs', 'qty'],
+    ['value', 'comment', 'name', 'mpn', 'supplierPn', 'resistance', 'capacitance', 'inductance', 'microfarads', 'nanofarads', 'microhenries'], ['refs', 'qty'],
   ])
   if (!found) {
     throw new Error(
@@ -87,15 +105,24 @@ export function parseBom(csv: string): BomLine[] {
       .filter(Boolean)
     const mpn = cell(row, 'mpn')
     const supplierPn = cell(row, 'supplierPn')
-    const value = cell(row, 'value') || cell(row, 'comment') || cell(row, 'name')
     const footprint = shortFootprint(cell(row, 'footprint'))
-    const valueAndPackage = [value, footprint].filter(Boolean).join(' ')
+    const rating = (name: BomField, unit: string) => {
+      const raw = cell(row, name)
+      return /^\d*\.?\d+$/.test(raw) ? raw + unit : raw
+    }
+    const value = rating('resistance', 'Ω') || rating('microfarads', 'uF') || rating('nanofarads', 'nF')
+      || rating('microhenries', 'uH') || rating('capacitance', 'F') || rating('inductance', 'H')
+      || cell(row, 'value') || cell(row, 'comment') || cell(row, 'name')
+    const saturation = rating('saturation', 'A')
+    const valueAndPackage = [value, footprint, rating('voltage', 'V'), rating('current', 'A') || rating('milliamps', 'mA'),
+      saturation && 'Isat ' + saturation, rating('power', 'W') || rating('milliwatts', 'mW'), rating('tolerance', '%'),
+      cell(row, 'dielectric')].filter(Boolean).join(' ')
     const label = mpn || supplierPn || (value && valueAndPackage)
     if (!label) continue
     const quantity = parseCount(cell(row, 'qty'))
     if (!refs.length && !quantity) continue
     const qty = quantity ?? refs.length
-    const key = JSON.stringify([label.toUpperCase(), supplierPn.toUpperCase()])
+    const key = JSON.stringify([label.toUpperCase(), supplierPn.toUpperCase(), valueAndPackage])
     const existing = grouped.get(key)
     if (existing) {
       existing.qty += qty
@@ -104,7 +131,7 @@ export function parseBom(csv: string): BomLine[] {
       grouped.set(key, {
         mpn: label, qty, refList: refs,
         ...(supplierPn ? { supplierPn } : {}),
-        ...(valueAndPackage && (supplierPn || (mpn && columns.comment !== undefined))
+        ...(valueAndPackage && valueAndPackage !== label
           ? { valueAndPackage } : {}),
       })
     }

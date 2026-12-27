@@ -1,3 +1,4 @@
+import { isPassiveValue, passiveMatcher } from './passives'
 import {
   findPartByMpn,
   totalQty,
@@ -18,8 +19,9 @@ export type PickStatus =
 export interface PickLine {
   line: BomLine
   part?: Part
-  /** A similar part found by search, offered when there is no exact match. */
+  /** A stocked alternative for review, or a text-search suggestion for other components. */
   suggestion?: Part
+  comparison?: { details: string; checks: string[] }
   stock: Stock[]
   counted: number
   uncounted: number
@@ -51,18 +53,23 @@ export function buildPickList(
       for (const order of inv.ordersByPart.get(part.id) ?? []) remember(order.distributorPn, part)
     }
   }
+  const matchPassive = passiveMatcher(inv)
   return bom.map((line) => {
+    const generic = isPassiveValue(line)
     const part =
       (line.partId ? inv.partById.get(line.partId) : undefined) ??
-      (!line.supplierPn || line.mpn !== line.supplierPn || !/^C\d+$/i.test(line.mpn)
+      (!generic && (!line.supplierPn || line.mpn !== line.supplierPn || !/^C\d+$/i.test(line.mpn))
         ? findPartByMpn(inv, line.mpn) : undefined) ??
       (line.supplierPn ? byCode.get(line.supplierPn.toUpperCase()) : undefined) ??
       // "ATmega328P-AU TQFP-32": the value may be the part number.
-      (line.supplierPn ? undefined : findPartByMpn(inv, line.mpn.split(/\s+/)[0]))
+      (generic || line.supplierPn ? undefined : findPartByMpn(inv, line.mpn.split(/\s+/)[0]))
     if (!part) {
+      const passive = matchPassive(line)
       return {
         line,
-        suggestion: suggest(line.mpn) ?? (line.valueAndPackage ? suggest(line.valueAndPackage) : undefined),
+        suggestion: passive ? passive.best?.part
+          : suggest(line.mpn) ?? (line.valueAndPackage ? suggest(line.valueAndPackage) : undefined),
+        comparison: passive?.best,
         stock: [],
         counted: 0,
         uncounted: 0,
@@ -79,6 +86,8 @@ export function buildPickList(
           : uncounted > 0
             ? 'uncounted'
             : 'short'
-    return { line, part, stock, counted, uncounted, status }
+    const alternative = !line.partId && (status === 'short' || status === 'missing')
+      ? matchPassive(line, part)?.best : undefined
+    return { line, part, stock, counted, uncounted, status, suggestion: alternative?.part, comparison: alternative }
   })
 }

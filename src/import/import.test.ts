@@ -48,8 +48,8 @@ describe('parseBom', () => {
       'U1;NE555;SOIC-8;NE555DR',
     ].join('\n')
     expect(parseBom(csv)).toEqual([
-      { mpn: 'RC0603FR-0710KL', qty: 2, refs: 'R1, R2' },
-      { mpn: 'NE555DR', qty: 1, refs: 'U1' },
+      { mpn: 'RC0603FR-0710KL', valueAndPackage: '10k 0603', qty: 2, refs: 'R1, R2' },
+      { mpn: 'NE555DR', valueAndPackage: 'NE555 SOIC-8', qty: 1, refs: 'U1' },
     ])
   })
 

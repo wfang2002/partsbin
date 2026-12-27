@@ -98,6 +98,17 @@ temporary rate limits twice with increasing delays. Devices sharing a Google pro
 quota, but each device manages its own queue. Keep PartsBin open while checks finish.
 Interrupted local photos return to manual review when you reopen the app.
 
+## Project part suggestions
+
+Import a BOM with values and footprints to compare resistors, capacitors and inductors with
+stock on hand. Include voltage, power, tolerance, dielectric, rated current and saturation
+current where relevant. For example, a 100 nF capacitor can match a 0.1 µF inventory entry.
+
+When an exact part is missing or short, PartsBin favors exact nominal values and shows
+nearby values up to 20% away for review. It excludes known package conflicts, insufficient
+ratings and looser tolerances. Check the displayed differences and unknown specs before
+choosing **Use it**. A suggestion does not change the project until you accept it.
+
 ## How the data is stored
 
 Each device keeps a full copy in its own database and works offline. The cloud folder holds:
