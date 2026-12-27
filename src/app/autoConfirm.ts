@@ -1,3 +1,5 @@
+import { taskQueue, timedRead } from '../util/tasks'
+import { GeminiClient } from '../ai/gemini'
 import { readLabelWithAi } from '../ai/label'
 import type { Store } from '../db/store'
 import { recordBag } from '../domain/actions'
@@ -6,6 +8,7 @@ import { applyReading, type InboxItem } from '../domain/inbox'
 import { buildInventory, findPartByMpn } from '../domain/inventory'
 import { KEYS, loadAi, loadGemini, lookupOnline, partFieldsFromInfo, savePartImage } from './services'
 
+const checkQueue = taskQueue(2)
 const sameNumber = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase()
 
 type Decision =
@@ -15,12 +18,14 @@ type Decision =
 /** Only the vision response can supply the count. Distributor matches may also be SKU or prefix hits. */
 async function checkLabel(store: Store, item: InboxItem, jpeg: Uint8Array): Promise<Decision> {
   if (!await store.getMeta<boolean>(KEYS.autoConfirmParts)) return { saved: false }
-  const ai = await loadGemini() ?? await loadAi(store)
+  const ai = await timedRead(loadGemini().then(client => client ?? loadAi(store)), 10_000, 'AI settings')
   if (!ai) return { saved: false, warning: 'Configure an AI provider to confirm labels automatically.' }
-  const label = await readLabelWithAi(ai, jpeg, item.ocrText)
+  // Gemini times each attempt separately, excluding queue waits and backoff.
+  const reading = readLabelWithAi(ai, jpeg, item.ocrText)
+  const label = ai instanceof GeminiClient ? await reading : await timedRead(reading, 45_000, 'AI label reading')
   const { mpn, qty } = label
   if (!mpn) return { saved: false, warning: 'AI could not read a part number.' }
-  const { info } = await lookupOnline(mpn)
+  const { info } = await timedRead(lookupOnline(mpn), 25_000, 'Distributor search')
   if (!info?.exact || info.source === 'ai' || !sameNumber(info.mpn, mpn)) {
     return { saved: false, label, warning: 'No exact distributor match for the AI part number.' }
   }
@@ -35,7 +40,7 @@ async function checkLabel(store: Store, item: InboxItem, jpeg: Uint8Array): Prom
     category: info.category || label.category,
     specs: { ...label.specs, ...info.specs },
     ocrText: item.ocrText.trim().slice(0, 4000) || undefined,
-    imageBlob: await savePartImage(store, info),
+    imageBlob: await timedRead(savePartImage(store, info), 8000, 'Product image').catch(() => undefined),
   }
   // Serialize the inventory check and write so concurrent photos of one part share a part ID.
   const { db } = store
@@ -60,7 +65,7 @@ async function checkLabel(store: Store, item: InboxItem, jpeg: Uint8Array): Prom
 export async function autoConfirmLabel(store: Store, item: InboxItem, jpeg: Uint8Array) {
   let result: Decision
   try {
-    result = await checkLabel(store, item, jpeg)
+    result = await checkQueue(() => checkLabel(store, item, jpeg))
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     result = { saved: false, warning: `Automatic confirmation failed: ${message}` }

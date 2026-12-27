@@ -111,3 +111,28 @@ it('keeps a label for review if auto confirmation is turned off during lookup', 
   expect(await store.getInbox('a')).toMatchObject({ state: 'ready' })
   expect(await store.db.stock.count()).toBe(0)
 })
+
+it('leaves a timed-out photo for review and ignores a late AI response', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    let finish!: (value: unknown) => void
+    let started!: () => void
+    const pending = new Promise<void>(resolve => { started = resolve })
+    completeJson.mockImplementation(() => new Promise(resolve => {
+      finish = resolve
+      started()
+    }))
+    const task = autoConfirmLabel(store, item, jpeg)
+    await pending
+    await vi.advanceTimersByTimeAsync(45_000)
+    await task
+    finish({ mpn: info.mpn, quantity: 10 })
+    expect(await store.getInbox('a')).toMatchObject({
+      state: 'ready', qty: 8, warnings: [expect.stringContaining('timed out')],
+    })
+    expect(lookupOnline).not.toHaveBeenCalled()
+    expect(await store.db.stock.count()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})

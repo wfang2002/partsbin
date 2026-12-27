@@ -86,11 +86,17 @@ In **Settings → AI providers**, enter a Gemini key or configure OpenAI with an
 and a model that accepts images. Label reading uses Gemini when configured and OpenAI otherwise.
 
 **Auto confirm parts** is off by default on each device. When enabled, **Photograph label**
-and **Photograph a box** send each new label photo and its OCR text to the AI provider,
+and **Photograph a box** skip local OCR and send each new label photo to the AI provider,
 then look up the AI-read part number with distributors. PartsBin saves a bag in the selected
 location when the full manufacturer part number matches and AI reads a whole count from
 1 through 100. Matching ignores case and surrounding whitespace but preserves punctuation.
 Labels with missing locations, failed checks, or unavailable services stay in **Labels to confirm**.
+
+You can keep photographing while the app processes saved photos. The Add page shows batch
+progress. Each running app spaces Gemini requests at least five seconds apart and retries
+temporary rate limits twice with increasing delays. Devices sharing a Google project share its
+quota, but each device manages its own queue. Keep PartsBin open while checks finish.
+Interrupted local photos return to manual review when you reopen the app.
 
 ## How the data is stored
 

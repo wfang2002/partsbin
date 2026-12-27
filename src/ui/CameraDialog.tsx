@@ -1,3 +1,4 @@
+import { LabelProgress } from './LabelProgress'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { pickFile } from '../platform/files'
 import {
@@ -144,6 +145,7 @@ function CameraSheet({ request }: { request: CameraRequest }) {
           if (file) void acceptImage(file)
         }}
       >
+        {request.mode === 'photo' && <LabelProgress />}
         {problem ? <Banner tone="warn">{problem}</Banner> : null}
         <div className="relative overflow-hidden rounded-lg bg-black">
           <video ref={videoRef} playsInline muted className="mx-auto max-h-[55dvh] w-full object-contain" />

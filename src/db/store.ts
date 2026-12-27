@@ -46,7 +46,25 @@ export class Store {
     store.deviceId = deviceId
     store.hlc = new Hlc(deviceId, await store.getMeta<string>('hlc'), now)
     await store.migrateInbox()
+    await store.recoverInterruptedLabels()
     return store
+  }
+
+  /** Local recognition jobs cannot survive a restart. Leave other devices' jobs alone. */
+  private async recoverInterruptedLabels() {
+    await this.db.transaction('rw', this.db.tables, async () => {
+      const interrupted = await this.db.inbox.filter(row =>
+        !row.deleted && row.state === 'reading' && row._clocks?.state?.endsWith('-' + this.deviceId),
+      ).toArray()
+      await this.write(interrupted.map(row => ({
+        table: 'inbox',
+        id: row.id,
+        fields: {
+          state: 'ready',
+          warnings: [...(row.warnings ?? []), 'Reading was interrupted. Check the photo or use Read with AI.'],
+        },
+      })))
+    })
   }
 
   /** Older clients kept labels without clocks and skipped inbox rows in remote files. */

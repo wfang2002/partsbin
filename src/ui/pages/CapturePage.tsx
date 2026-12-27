@@ -3,6 +3,8 @@ import { OrderDetails } from '../OrderDetails'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
+import { labelJobs } from '../../app/labelJobs'
+import { LabelProgress } from '../LabelProgress'
 import { autoConfirmLabel } from '../../app/autoConfirm'
 import { readLabelWithAi } from '../../ai/label'
 import { useApp, useSetting } from '../../app/context'
@@ -111,10 +113,7 @@ function newCapture(): Capture {
   return { id: newId(), draft: EMPTY_DRAFT, quantity: {}, candidates: [], warnings: [], ocrText: '', usedAi: false }
 }
 
-// Keep photos recoverable in the inbox during network calls, even across navigation.
-// After an app restart, interrupted checks are available for manual review.
-const checking = new Set<string>()
-const needsReview = (item: InboxItem) => item.state !== 'reading' || !checking.has(item.id)
+const needsReview = (item: InboxItem) => item.state !== 'reading' || !labelJobs.isAuto(item.id)
 
 export function CapturePage() {
   const { inv, store, sync } = useApp()
@@ -138,12 +137,7 @@ export function CapturePage() {
   const [fixedQuantity, setFixedQuantity] = useState<Quantity>({})
   const [reading, setReading] = useState(false)
   const [shooting, setShooting] = useState(false)
-  const queue = useLiveQuery(async () => {
-    const items = await store.listInbox()
-    const pending = items.filter(needsReview)
-    return { pending, checking: items.length - pending.length }
-  }, [store])
-  const inbox = queue?.pending ?? []
+  const inbox = useLiveQuery(async () => (await store.listInbox()).filter(needsReview), [store]) ?? []
   /** Waiting label currently open for confirmation. */
   const [reviewId, setReviewId] = useState<string | null>(null)
   const reviewIdRef = useRef<string | null>(null)
@@ -204,7 +198,11 @@ export function CapturePage() {
         photoUrl,
       },
     )
-    if (item.state === 'reading') next.status = 'Reading the label…'
+    if (item.state === 'reading') {
+      next.status = labelJobs.has(item.id)
+        ? 'Reading the label…'
+        : 'Waiting for results from another device. You can review this photo now.'
+    }
     return next
   }
 
@@ -218,7 +216,10 @@ export function CapturePage() {
         return
       }
       const label = await readLabelWithAi(ai, target.aiJpeg ?? target.photoJpeg, target.ocrText)
-      setCapture(current => current?.id === target.id ? applyLabel(label, current) : current)
+      if (reviewIdRef.current === target.id) reviewEdited.current = true
+      setCapture(current => current?.id === target.id
+        ? { ...applyLabel(label, current), awaitingReading: false }
+        : current)
     } catch (e) {
       toast(errorText(e), 'error')
     } finally {
@@ -230,7 +231,13 @@ export function CapturePage() {
   const reviewGone = !!reviewId && !activeLabel && !saving
   const readingArrived = useEffectEvent((next: InboxItem) => {
     const id = next.id
-    if (reviewEdited.current || reviewIdRef.current !== id) return
+    if (reviewIdRef.current !== id) return
+    if (reviewEdited.current) {
+      setCapture(current => current?.id === id
+        ? { ...current, awaitingReading: false, status: undefined }
+        : current)
+      return
+    }
     setCapture((current) =>
       current?.id === id && current.photoJpeg && current.photoUrl
         ? { ...captureFromItem(next, current.photoJpeg, current.photoUrl), photos: current.photos }
@@ -245,7 +252,7 @@ export function CapturePage() {
     try {
       let next: InboxItem
       try {
-        next = applyReading(item, await readLabel(image))
+        next = applyReading(item, await readLabel(image, { skipOcr: autoConfirm }))
       } catch (e) {
         next = { ...item, state: 'ready', warnings: [errorText(e)] }
       }
@@ -254,6 +261,8 @@ export function CapturePage() {
         await store.saveInbox(next)
         return
       }
+      // Preserve the local reading if the app closes while online checks are queued.
+      await store.saveInbox({ ...next, state: 'reading' })
       const saved = await autoConfirmLabel(store, next, jpeg)
       if (saved) {
         const where = pathLabel(inv, item.locationId)
@@ -262,25 +271,23 @@ export function CapturePage() {
         toast(`Added ${entry.title} to ${where}`)
       }
     } finally {
-      checking.delete(item.id)
+      labelJobs.finish(item.id)
       if (autoConfirm) sync.schedule(0)
     }
   }
 
-  const enqueue = async (image: LabelImage, placeId: string, background = true) => {
+  const enqueue = async (image: LabelImage, placeId: string) => {
     const photoJpeg = await toJpeg(image.blob, INBOX_PHOTO_MAX)
     const photoHash = await store.putBlob(photoJpeg)
     const item = newInboxItem(newId(), placeId, photoHash)
-    if (autoConfirm) checking.add(item.id)
+    labelJobs.start(item.id, autoConfirm)
     try {
       await store.saveInbox(item)
     } catch (e) {
-      checking.delete(item.id)
+      labelJobs.finish(item.id)
       throw e
     }
-    const task = finishReading(item, image, photoJpeg)
-    if (background) void task.catch(e => toast(errorText(e), 'error'))
-    else await task
+    void finishReading(item, image, photoJpeg).catch(e => toast(errorText(e), 'error'))
   }
 
   const photographBox = async () => {
@@ -288,6 +295,7 @@ export function CapturePage() {
       toast('Choose the place these bags go into.', 'error')
       return
     }
+    labelJobs.setPhotographing(true)
     setShooting(true)
     let added = 0
     try {
@@ -310,6 +318,7 @@ export function CapturePage() {
     } catch (e) {
       toast(errorText(e), 'error')
     } finally {
+      labelJobs.setPhotographing(false)
       setShooting(false)
     }
   }
@@ -362,7 +371,7 @@ export function CapturePage() {
       if (!image) return
       setReading(true)
       if (autoConfirm) {
-        await enqueue(image, locationId ?? '', false)
+        await enqueue(image, locationId ?? '')
         return
       }
       const [result, aiJpeg, photoJpeg] = await Promise.all([
@@ -720,11 +729,7 @@ export function CapturePage() {
           </div>
         )}
 
-        {queue?.checking && !reading && !capture && !fixedPart ? (
-          <Card className="flex items-center gap-3 p-4">
-            <Spinner /> Checking labels ({queue.checking})
-          </Card>
-        ) : null}
+        {!capture && !fixedPart && <LabelProgress />}
         {inbox.length > 0 && !capture && !fixedPart ? (
           <>
             <SectionTitle>Labels to confirm ({inbox.length})</SectionTitle>
@@ -732,10 +737,8 @@ export function CapturePage() {
               <ul className="divide-y divide-line">
                 {inbox.map((item) => {
                   const where = pathLabel(inv, item.locationId)
-                  const name =
-                    item.state === 'reading'
-                      ? 'Reading the label…'
-                      : item.mpn || item.description || 'Label'
+                  const name = item.mpn || item.description ||
+                    (item.state === 'reading' && labelJobs.has(item.id) ? 'Reading the label…' : 'Label')
                   return (
                     <li key={item.id}>
                       <button

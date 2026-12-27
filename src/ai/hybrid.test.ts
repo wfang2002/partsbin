@@ -59,7 +59,11 @@ it('keeps a close-up out of web fallback and asks for review of image-only resul
 it('uses selected text when Gemini is over quota and LCSC misses LR45A', async () => {
   const ai = providers()
   const gemini = new GeminiClient(async () => new Response(null, { status: 429 }), 'test')
-  const [info] = await hybridSearch({ ...ai, gemini }, { number: 'LR45A', description: '433 MHz' }, missing)
+  vi.useFakeTimers()
+  const pending = hybridSearch({ ...ai, gemini }, { number: 'LR45A', description: '433 MHz' }, missing)
+  await vi.runAllTimersAsync()
+  vi.useRealTimers()
+  const [info] = await pending
   expect(ai.openai.searchJson).toHaveBeenCalledWith(expect.stringContaining('LR45A 433 MHz'))
   expect(info).toMatchObject({ searched: true, exact: true })
 })

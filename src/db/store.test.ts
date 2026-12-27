@@ -162,3 +162,23 @@ describe('Store', () => {
     expect(second.timestamp() > written).toBe(true)
   })
 })
+
+it('recovers interrupted local photos on restart without touching remote jobs or discarded labels', async () => {
+  const store = await freshStore()
+  const name = store.db.name
+  const photo = newInboxItem('local', 'box', 'hash')
+  await store.saveInbox({ ...photo, mpn: 'ABC123' })
+  await store.saveInbox({ ...photo, id: 'discarded' })
+  await store.removeInbox('discarded')
+  await store.db.inbox.put({
+    ...photo, id: 'remote', _clocks: { state: '001700000000000-0000-other' },
+  })
+  store.db.close()
+  const reopened = await Store.open(name)
+  expect(await reopened.getInbox('local')).toMatchObject({
+    state: 'ready', photoHash: 'hash', mpn: 'ABC123', warnings: [expect.stringContaining('interrupted')],
+  })
+  expect(await reopened.getInbox('remote')).toMatchObject({ state: 'reading' })
+  expect(await reopened.getInbox('discarded')).toBeUndefined()
+  await reopened.db.delete()
+})

@@ -1,3 +1,4 @@
+import { timedRead } from '../util/tasks'
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
 import { requestBarcode, requestPhoto } from './cameraRequest'
 import type { Barcode, LabelImage, Scanner } from './types'
@@ -123,9 +124,18 @@ async function withoutBarcodes(blob: Blob, found: FoundBarcode[]): Promise<Blob>
 
 type OcrWorker = Awaited<ReturnType<typeof import('tesseract.js').createWorker>>
 let ocrWorker: Promise<OcrWorker> | null = null
+let generation = 0
+
+export function resetOcr() {
+  generation++
+  const failed = ocrWorker
+  ocrWorker = null
+  void failed?.then(worker => worker.terminate()).catch(() => {})
+}
 
 function loadOcr(): Promise<OcrWorker> {
-  ocrWorker ??= import('tesseract.js')
+  if (ocrWorker) return ocrWorker
+  const loading = import('tesseract.js')
     .then(({ createWorker }) => {
       const base = new URL('ocr/', document.baseURI).href
       // 1 = the LSTM engine, which is the one the bundled data supports.
@@ -139,10 +149,11 @@ function loadOcr(): Promise<OcrWorker> {
       })
     })
     .catch((e) => {
-      ocrWorker = null
+      if (ocrWorker === loading) ocrWorker = null
       throw e
     })
-  return ocrWorker
+  ocrWorker = loading
+  return loading
 }
 
 export const webScanner: Scanner = {
@@ -156,10 +167,13 @@ export const webScanner: Scanner = {
   },
 
   async recognizeText(image) {
+    const started = generation
     // If the barcode search fails, the text is still read from the full photo.
-    const found = await barcodesIn(image.blob).catch(() => [])
+    const found = await timedRead(barcodesIn(image.blob), 12_000, 'Barcode masking').catch(() => [])
     const target = found.length > 0 ? await withoutBarcodes(image.blob, found) : image.blob
+    if (started !== generation) return ''
     const worker = await loadOcr()
+    if (started !== generation) return ''
     const { data } = await worker.recognize(target)
     return data.text
   },
